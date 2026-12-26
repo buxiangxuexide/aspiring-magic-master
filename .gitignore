@@ -1,0 +1,18 @@
+# Gradle build output
+.gradle/
+build/
+run/
+out/
+
+# Local third-party compile dependency (not redistributed)
+libs/*.jar
+
+# IDEs
+.idea/
+*.iml
+.vscode/
+
+# Logs and OS files
+*.log
+.DS_Store
+Thumbs.db

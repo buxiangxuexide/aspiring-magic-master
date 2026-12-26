@@ -1,0 +1,285 @@
+package com.irontalents.data;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
+import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Hand-written parser/serializer for the author-facing talent format.
+ * It deliberately accepts a few author-friendly shortcuts (description as a
+ * string, requirement as a plain string) while emitting one canonical shape.
+ */
+public final class TalentJson {
+    private static final Gson COMPACT = new GsonBuilder().disableHtmlEscaping().create();
+    private static final Gson PRETTY = new GsonBuilder().disableHtmlEscaping().setPrettyPrinting().create();
+
+    private TalentJson() {
+    }
+
+    public static TalentDataset parse(String json) throws TalentFormatException {
+        if (json == null || json.isBlank()) throw new TalentFormatException("JSON 内容为空");
+        JsonElement rootEl;
+        try {
+            rootEl = JsonParser.parseString(json);
+        } catch (RuntimeException e) {
+            throw new TalentFormatException("JSON 语法错误：%s", rootMessage(e));
+        }
+        if (rootEl == null || !rootEl.isJsonObject()) throw new TalentFormatException("根节点必须是一个 JSON 对象");
+        JsonObject root = rootEl.getAsJsonObject();
+        TalentDataset ds = new TalentDataset();
+
+        if (root.has("schema")) {
+            JsonElement e = root.get("schema");
+            if (!e.isJsonPrimitive() || !e.getAsJsonPrimitive().isNumber()) {
+                throw new TalentFormatException("schema 必须是整数");
+            }
+            try {
+                ds.schema = e.getAsInt();
+            } catch (RuntimeException ex) {
+                throw new TalentFormatException("schema 必须是整数");
+            }
+            if (ds.schema != 1) throw new TalentFormatException("不支持的 schema 版本：%s（当前支持 1）", ds.schema);
+        }
+
+        JsonElement treesEl = root.get("trees");
+        if (treesEl != null) {
+            if (!treesEl.isJsonArray()) throw new TalentFormatException("trees 必须是数组");
+            JsonArray trees = treesEl.getAsJsonArray();
+            for (int i = 0; i < trees.size(); i++) {
+                ds.trees.add(parseTree(trees.get(i), "trees[" + i + "]"));
+            }
+        }
+        return ds;
+    }
+
+    private static TalentTree parseTree(JsonElement el, String where) throws TalentFormatException {
+        if (el == null || !el.isJsonObject()) throw new TalentFormatException("%s 必须是对象", where);
+        JsonObject o = el.getAsJsonObject();
+        TalentTree tree = new TalentTree();
+        tree.id = optString(o, "id", "", where + ".id");
+        tree.name = optString(o, "name", "", where + ".name");
+        tree.icon = optString(o, "icon", "minecraft:enchanted_book", where + ".icon");
+        tree.description = optString(o, "description", "", where + ".description");
+
+        JsonElement talentsEl = o.get("talents");
+        if (talentsEl != null) {
+            if (!talentsEl.isJsonArray()) throw new TalentFormatException("%s.talents 必须是数组", where);
+            JsonArray arr = talentsEl.getAsJsonArray();
+            for (int i = 0; i < arr.size(); i++) {
+                tree.talents.add(parseNode(arr.get(i), where + ".talents[" + i + "]"));
+            }
+        }
+        return tree;
+    }
+
+    private static TalentNode parseNode(JsonElement el, String where) throws TalentFormatException {
+        if (el == null || !el.isJsonObject()) throw new TalentFormatException("%s 必须是对象", where);
+        JsonObject o = el.getAsJsonObject();
+        TalentNode node = new TalentNode();
+        node.id = optString(o, "id", "", where + ".id");
+        node.name = optString(o, "name", "", where + ".name");
+        node.description = parseDescription(o.get("description"), where + ".description");
+        node.icon = optString(o, "icon", "minecraft:enchanted_book", where + ".icon");
+        node.x = optInt(o, "x", 0, where + ".x");
+        node.y = optInt(o, "y", 0, where + ".y");
+        node.cost = optInt(o, "cost", 1, where + ".cost");
+        node.maxRank = optInt(o, "max_rank", 1, where + ".max_rank");
+
+        JsonElement reqEl = o.get("requires");
+        if (reqEl != null) {
+            if (!reqEl.isJsonArray()) throw new TalentFormatException("%s.requires 必须是数组", where);
+            JsonArray arr = reqEl.getAsJsonArray();
+            for (int i = 0; i < arr.size(); i++) {
+                node.requires.add(parseRequirement(arr.get(i), where + ".requires[" + i + "]"));
+            }
+        }
+
+        JsonElement effectsEl = o.get("effects");
+        if (effectsEl != null) {
+            node.effects = parseEffectsElement(effectsEl, where + ".effects");
+        }
+        return node;
+    }
+
+    private static Requirement parseRequirement(JsonElement el, String where) throws TalentFormatException {
+        Requirement req = new Requirement();
+        if (el == null) throw new TalentFormatException("%s 不能为空", where);
+        if (el.isJsonPrimitive() && el.getAsJsonPrimitive().isString()) {
+            req.id = el.getAsString();
+            req.rank = 1;
+            return req;
+        }
+        if (!el.isJsonObject()) throw new TalentFormatException("%s 必须是字符串或 {\"id\",\"rank\"} 对象", where);
+        JsonObject o = el.getAsJsonObject();
+        req.id = optString(o, "id", optString(o, "talent", "", where + ".id"), where + ".id");
+        req.rank = optInt(o, "rank", 1, where + ".rank");
+        return req;
+    }
+
+    private static List<String> parseDescription(JsonElement el, String where) throws TalentFormatException {
+        List<String> out = new ArrayList<>();
+        if (el == null || el.isJsonNull()) return out;
+        if (el.isJsonPrimitive() && el.getAsJsonPrimitive().isString()) {
+            for (String line : el.getAsString().split("\\r?\\n", -1)) out.add(line);
+            trimTrailingEmpty(out);
+            return out;
+        }
+        if (!el.isJsonArray()) throw new TalentFormatException("%s 必须是字符串或字符串数组", where);
+        for (JsonElement line : el.getAsJsonArray()) {
+            if (line == null || !line.isJsonPrimitive() || !line.getAsJsonPrimitive().isString()) {
+                throw new TalentFormatException("%s 的每一项都必须是字符串", where);
+            }
+            out.add(line.getAsString());
+        }
+        return out;
+    }
+
+    private static List<TalentEffect> parseEffectsElement(JsonElement el, String where) throws TalentFormatException {
+        if (el == null || el.isJsonNull()) return new ArrayList<>();
+        if (!el.isJsonArray()) throw new TalentFormatException("%s 必须是数组", where);
+        List<TalentEffect> out = new ArrayList<>();
+        JsonArray arr = el.getAsJsonArray();
+        for (int i = 0; i < arr.size(); i++) {
+            JsonElement item = arr.get(i);
+            String w = where + "[" + i + "]";
+            if (item == null || !item.isJsonObject()) throw new TalentFormatException("%s 必须是效果对象", w);
+            JsonObject copy = item.getAsJsonObject().deepCopy();
+            JsonElement typeEl = copy.get("type");
+            if (typeEl == null || !typeEl.isJsonPrimitive() || !typeEl.getAsJsonPrimitive().isString()) {
+                throw new TalentFormatException("%s 缺少字符串字段 type", w);
+            }
+            String type = typeEl.getAsString();
+            if (type.isBlank()) throw new TalentFormatException("%s.type 不能为空", w);
+            out.add(new TalentEffect(type, copy));
+        }
+        return out;
+    }
+
+    /** Used by the in-game editor for its effects text field. */
+    public static List<TalentEffect> parseEffects(String text) throws TalentFormatException {
+        if (text == null || text.isBlank()) return new ArrayList<>();
+        JsonElement el;
+        try {
+            el = JsonParser.parseString(text);
+        } catch (RuntimeException e) {
+            throw new TalentFormatException("JSON 语法错误：%s", rootMessage(e));
+        }
+        return parseEffectsElement(el, "effects");
+    }
+
+    public static String effectsToJson(List<TalentEffect> effects) {
+        JsonArray arr = new JsonArray();
+        for (TalentEffect effect : effects) arr.add(effect.raw.deepCopy());
+        return COMPACT.toJson(arr);
+    }
+
+    private static String optString(JsonObject o, String key, String fallback, String where) throws TalentFormatException {
+        JsonElement e = o.get(key);
+        if (e == null || e.isJsonNull()) return fallback;
+        if (!e.isJsonPrimitive() || !e.getAsJsonPrimitive().isString()) throw new TalentFormatException("%s 必须是字符串", where);
+        return e.getAsString();
+    }
+
+    private static int optInt(JsonObject o, String key, int fallback, String where) throws TalentFormatException {
+        JsonElement e = o.get(key);
+        if (e == null || e.isJsonNull()) return fallback;
+        if (!e.isJsonPrimitive() || !e.getAsJsonPrimitive().isNumber()) throw new TalentFormatException("%s 必须是整数", where);
+        try {
+            double d = e.getAsDouble();
+            if (d != Math.rint(d) || Math.abs(d) > 1_000_000_000d) throw new NumberFormatException();
+            return (int) d;
+        } catch (RuntimeException ex) {
+            throw new TalentFormatException("%s 必须是整数", where);
+        }
+    }
+
+    private static void trimTrailingEmpty(List<String> lines) {
+        for (int i = lines.size() - 1; i >= 0; i--) {
+            if (lines.get(i).isEmpty()) lines.remove(i);
+            else break;
+        }
+    }
+
+    private static String rootMessage(Throwable e) {
+        String msg = e.getMessage();
+        if (msg == null || msg.isBlank()) return e.getClass().getSimpleName();
+        int nl = msg.indexOf('\n');
+        if (nl > 0) msg = msg.substring(0, nl);
+        return msg.length() > 300 ? msg.substring(0, 300) + "…" : msg;
+    }
+
+    public static JsonObject toJsonObject(TalentDataset ds) {
+        JsonObject root = new JsonObject();
+        root.addProperty("schema", 1);
+        JsonArray trees = new JsonArray();
+        for (TalentTree tree : ds.trees) trees.add(treeToJson(tree));
+        root.add("trees", trees);
+        return root;
+    }
+
+    private static JsonObject treeToJson(TalentTree tree) {
+        JsonObject o = new JsonObject();
+        o.addProperty("id", tree.id);
+        o.addProperty("name", tree.name);
+        o.addProperty("icon", tree.icon);
+        if (tree.description != null && !tree.description.isEmpty()) o.addProperty("description", tree.description);
+        JsonArray talents = new JsonArray();
+        for (TalentNode node : tree.talents) talents.add(nodeToJson(node));
+        o.add("talents", talents);
+        return o;
+    }
+
+    private static JsonObject nodeToJson(TalentNode node) {
+        JsonObject o = new JsonObject();
+        o.addProperty("id", node.id);
+        o.addProperty("name", node.name);
+        JsonArray desc = new JsonArray();
+        if (node.description != null) for (String line : node.description) desc.add(line);
+        o.add("description", desc);
+        o.addProperty("icon", node.icon);
+        o.addProperty("x", node.x);
+        o.addProperty("y", node.y);
+        o.addProperty("cost", node.cost);
+        o.addProperty("max_rank", node.maxRank);
+        JsonArray reqs = new JsonArray();
+        for (Requirement req : node.requires) {
+            if (req.rank == 1) reqs.add(new JsonPrimitive(req.id));
+            else {
+                JsonObject r = new JsonObject();
+                r.addProperty("id", req.id);
+                r.addProperty("rank", req.rank);
+                reqs.add(r);
+            }
+        }
+        o.add("requires", reqs);
+        JsonArray effects = new JsonArray();
+        for (TalentEffect effect : node.effects) effects.add(effect.raw.deepCopy());
+        o.add("effects", effects);
+        return o;
+    }
+
+    public static String toJson(TalentDataset ds) {
+        return COMPACT.toJson(toJsonObject(ds));
+    }
+
+    public static String toPrettyJson(TalentDataset ds) {
+        return PRETTY.toJson(toJsonObject(ds));
+    }
+
+    public static TalentDataset copy(TalentDataset ds) {
+        try {
+            return parse(toJson(ds));
+        } catch (TalentFormatException e) {
+            // Serializing our own normalized in-memory model should never fail.
+            throw new IllegalStateException("Unable to copy talent dataset", e);
+        }
+    }
+}

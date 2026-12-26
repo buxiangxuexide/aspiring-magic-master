@@ -1,0 +1,6 @@
+{
+  "pack": {
+    "description": "${mod_name} ${mod_version} - data-driven talent trees for Iron's Spells",
+    "pack_format": 15
+  }
+}
