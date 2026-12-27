@@ -33,6 +33,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
@@ -54,9 +55,7 @@ public final class TalentScreen extends Screen {
     private static final int SIDEBAR_W = 168;
     private static final int PANEL_H = 464;
 
-    private static final int VIEW_X = 192;
     private static final int VIEW_Y = 64;
-    private static final int VIEW_W = 480;
     private static final int VIEW_H = 464;
 
     private static final int DETAIL_X = 680;
@@ -91,6 +90,8 @@ public final class TalentScreen extends Screen {
     private static final int STYLE_DISABLED = 4;
 
     private static final Map<String, ItemStack> ICON_CACHE = new HashMap<>();
+    private static final String PICKER_SEARCH_FIELD = "picker.search";
+    private static final String JSON_EDITOR_FIELD = "modal.effects";
 
     // ---- state --------------------------------------------------------------------------------
     private final boolean startEditing;
@@ -135,6 +136,31 @@ public final class TalentScreen extends Screen {
     private int selAnchor = 0;
 
     private int sidebarScroll = 0;
+    private boolean pagesOpen = false;
+    private boolean detailOpen = false;
+    private int detailScroll = 0;
+    private int detailMaxScroll = 0;
+    private int detailContentHeight = 0;
+    private boolean scrollToNewEffect = false;
+    /** When non-null, only hit targets inside [top, bottom] are registered while drawing. */
+    private int[] hitClip = null;
+
+    // ---- modal / picker state ----------------------------------------------------------------
+    private String pickerMode = null; // "icon", "attribute" or "spell"
+    private String pickerIconTarget = null; // "node.icon" or "tree.icon"
+    private int pickerEffectIndex = -1;
+    private List<PickEntry> pickerAll = new ArrayList<>();
+    private List<PickEntry> pickerFiltered = new ArrayList<>();
+    private List<PickEntry> pickerInventory = new ArrayList<>();
+    private String pickerQuery = "";
+    private String pickerFilterCache = null;
+    private int pickerPage = 0;
+    private boolean effectChooserOpen = false;
+    private boolean jsonEditorOpen = false;
+    private String jsonError = null;
+    private int jsonScroll = 0;
+    private int lastJsonCursor = -1;
+    private int jsonTextX, jsonTextY, jsonTextW, jsonTextH;
 
     private String notice = null;
     private int noticeColor = C_TEXT;
@@ -273,6 +299,9 @@ public final class TalentScreen extends Screen {
             return;
         }
         clearEditFocus();
+        pagesOpen = false;
+        detailOpen = true;
+        detailScroll = 0;
         dataset = TalentJson.copy(TalentClientState.dataset);
         dirty = false;
         savePending = false;
@@ -351,7 +380,7 @@ public final class TalentScreen extends Screen {
         }
         float contentW = Math.max(1, (maxX - minX)) * GRID + NODE_R * 3.4f;
         float contentH = Math.max(1, (maxY - minY)) * GRID + NODE_R * 3.4f;
-        float availW = VIEW_W - 64f;
+        float availW = viewW() - 64f;
         float availH = VIEW_H - 106f;
         zoom = clamp(Math.min(availW / contentW, availH / contentH), 0.35f, 1.15f);
         panX = -((minX + maxX) / 2f) * GRID * zoom;
@@ -360,7 +389,7 @@ public final class TalentScreen extends Screen {
 
     private void zoomAt(float mx, float my, float newZoom) {
         newZoom = clamp(newZoom, 0.35f, 2.2f);
-        float cx = VIEW_X + VIEW_W / 2f;
+        float cx = viewX() + viewW() / 2f;
         float cy = VIEW_Y + VIEW_H / 2f;
         float wx = (mx - cx - panX) / zoom;
         float wy = (my - cy - panY) / zoom;
@@ -385,6 +414,20 @@ public final class TalentScreen extends Screen {
         return mx >= x && mx < x + w && my >= y && my < y + h;
     }
 
+    /** The viewport grows into the space of collapsed floating side panels. */
+    private int viewX() {
+        return pagesOpen ? 192 : 16;
+    }
+
+    private int viewW() {
+        int right = detailOpen ? DETAIL_X - 8 : 944;
+        return right - viewX();
+    }
+
+    private boolean hitAllowed(int x, int y, int w, int h) {
+        return hitClip == null || (y + h > hitClip[0] && y < hitClip[1]);
+    }
+
     private String findHit(float mx, float my) {
         List<Map.Entry<String, Hit>> list = new ArrayList<>(hits.entrySet());
         for (int i = list.size() - 1; i >= 0; i--) {
@@ -402,6 +445,18 @@ public final class TalentScreen extends Screen {
         if (mx < 0 || my < 0 || mx > VW || my > VH) return false;
 
         String hit = findHit(mx, my);
+        if (jsonEditorOpen) {
+            if (hit == null) return true;
+            if (hit.equals("field:" + JSON_EDITOR_FIELD)) {
+                placeJsonCursor(mx, my);
+                return true;
+            }
+            if (hit.startsWith("json:")) {
+                handleAction(hit, false, mx, my);
+                return true;
+            }
+            return true;
+        }
         if (hit != null && hit.startsWith("field:")) {
             String key = hit.substring("field:".length());
             if (key.equals(focused)) return true;
@@ -418,7 +473,7 @@ public final class TalentScreen extends Screen {
             return true;
         }
 
-        if (in(mx, my, VIEW_X, VIEW_Y, VIEW_W, VIEW_H) && curTree() != null) {
+        if (in(mx, my, viewX(), VIEW_Y, viewW(), VIEW_H) && curTree() != null) {
             panning = true;
             panLastX = mx;
             panLastY = my;
@@ -470,7 +525,24 @@ public final class TalentScreen extends Screen {
     public boolean mouseScrolled(double mouseX, double mouseY, double delta) {
         float mx = vx(mouseX);
         float my = vy(mouseY);
-        if (in(mx, my, SIDEBAR_X, SIDEBAR_Y, SIDEBAR_W, PANEL_H)) {
+        if (pickerMode != null) {
+            ensurePickerFilter();
+            int pages = pickerPageCount();
+            pickerPage = clampInt(pickerPage + (delta > 0 ? -1 : 1), 0, Math.max(0, pages - 1));
+            return true;
+        }
+        if (jsonEditorOpen) {
+            jsonScroll = Math.max(0, jsonScroll + (delta > 0 ? -4 : 4));
+            return true;
+        }
+        if (effectChooserOpen) return true;
+        if (focused != null) finishEdit();
+        if (detailOpen && editMode && curNode() != null
+                && in(mx, my, DETAIL_X, DETAIL_Y, DETAIL_W, DETAIL_H)) {
+            detailScroll = clampInt(detailScroll + (delta > 0 ? -32 : 32), 0, Math.max(0, detailMaxScroll));
+            return true;
+        }
+        if (pagesOpen && in(mx, my, SIDEBAR_X, SIDEBAR_Y, SIDEBAR_W, PANEL_H)) {
             int maxScroll = Math.max(0, dataset.trees.size() - SIDEBAR_VISIBLE);
             if (maxScroll > 0) {
                 sidebarScroll = clampInt(sidebarScroll - (int) Math.signum(delta), 0, maxScroll);
@@ -478,7 +550,7 @@ public final class TalentScreen extends Screen {
             }
             return false;
         }
-        if (in(mx, my, VIEW_X, VIEW_Y, VIEW_W, VIEW_H) && curTree() != null) {
+        if (in(mx, my, viewX(), VIEW_Y, viewW(), VIEW_H) && curTree() != null) {
             zoomAt(mx, my, zoom * (delta > 0 ? 1.12f : 1f / 1.12f));
             return true;
         }
@@ -543,10 +615,53 @@ public final class TalentScreen extends Screen {
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
         if (focused != null) {
             boolean ctrl = hasControlDown();
+            boolean jsonField = JSON_EDITOR_FIELD.equals(focused);
             if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
+                if (jsonField) {
+                    closeJsonEditor(false);
+                    return true;
+                }
+                if (PICKER_SEARCH_FIELD.equals(focused)) {
+                    closePicker();
+                    return true;
+                }
                 focused = null;
                 editText = "";
                 return true;
+            }
+            if (PICKER_SEARCH_FIELD.equals(focused)) {
+                if (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) {
+                    pickerQuery = editText;
+                    pickerFilterCache = null;
+                    return true;
+                }
+            }
+            if (jsonField) {
+                if ((keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER)
+                        && ctrl) {
+                    applyJsonEditor();
+                    return true;
+                }
+                if (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) {
+                    insertText("\n");
+                    return true;
+                }
+                if (keyCode == GLFW.GLFW_KEY_TAB) {
+                    insertText("  ");
+                    return true;
+                }
+                if (keyCode == GLFW.GLFW_KEY_UP || keyCode == GLFW.GLFW_KEY_DOWN) {
+                    moveJsonCursor(keyCode == GLFW.GLFW_KEY_UP ? -1 : 1, hasShiftDown());
+                    return true;
+                }
+                if (keyCode == GLFW.GLFW_KEY_HOME || keyCode == GLFW.GLFW_KEY_END) {
+                    jsonLineEdge(keyCode == GLFW.GLFW_KEY_HOME, hasShiftDown());
+                    return true;
+                }
+                if (ctrl && keyCode == GLFW.GLFW_KEY_S) {
+                    applyJsonEditor();
+                    return true;
+                }
             }
             if (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) {
                 if (tryCommit()) {
@@ -581,7 +696,11 @@ public final class TalentScreen extends Screen {
             if (ctrl && keyCode == GLFW.GLFW_KEY_V) {
                 String clip = Minecraft.getInstance().keyboardHandler.getClipboard();
                 if (clip != null) {
-                    clip = clip.replace('\r', ' ').replace('\n', ' ').replace("\t", " ");
+                    if (jsonField) {
+                        clip = clip.replace("\r\n", "\n").replace('\r', '\n');
+                    } else {
+                        clip = clip.replace('\r', ' ').replace('\n', ' ').replace("\t", " ");
+                    }
                     insertText(clip);
                 }
                 return true;
@@ -623,6 +742,18 @@ public final class TalentScreen extends Screen {
             return true;
         }
 
+        if (jsonEditorOpen) {
+            if (keyCode == GLFW.GLFW_KEY_ESCAPE) closeJsonEditor(false);
+            return true;
+        }
+        if (pickerMode != null) {
+            if (keyCode == GLFW.GLFW_KEY_ESCAPE) closePicker();
+            return true;
+        }
+        if (effectChooserOpen) {
+            if (keyCode == GLFW.GLFW_KEY_ESCAPE) effectChooserOpen = false;
+            return true;
+        }
         if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
             if (editMode) {
                 if (dirty) {
@@ -656,6 +787,11 @@ public final class TalentScreen extends Screen {
     }
 
     private String getFieldValue(String key) {
+        if (key.equals(PICKER_SEARCH_FIELD)) return pickerQuery;
+        if (key.startsWith("eff.")) {
+            TalentNode node = curNode();
+            return node == null ? "" : effectFieldValue(node, key);
+        }
         if (key.startsWith("tree.")) {
             TalentTree tree = curTree();
             if (tree == null) return "";
@@ -676,14 +812,35 @@ public final class TalentScreen extends Screen {
                 case "node.maxRank" -> Integer.toString(node.maxRank);
                 case "node.x" -> Integer.toString(node.x);
                 case "node.y" -> Integer.toString(node.y);
+                case "node.effectDesc" -> nvl(node.effectDescription);
                 case "node.desc0" -> node.description.size() > 0 ? nvl(node.description.get(0)) : "";
                 case "node.desc1" -> node.description.size() > 1 ? nvl(node.description.get(1)) : "";
                 case "node.desc2" -> node.description.size() > 2 ? nvl(node.description.get(2)) : "";
-                case "node.effects" -> TalentJson.effectsToJson(node.effects);
                 default -> "";
             };
         }
         return "";
+    }
+
+    private String effectFieldValue(TalentNode node, String key) {
+        String[] parts = key.split("\\.");
+        if (parts.length != 3) return "";
+        int index;
+        try {
+            index = Integer.parseInt(parts[1]);
+        } catch (NumberFormatException e) {
+            return "";
+        }
+        if (index < 0 || index >= node.effects.size()) return "";
+        TalentEffect effect = node.effects.get(index);
+        return switch (parts[2]) {
+            case "amount" -> numberText(effect.number("amount", 0));
+            case "perRank" -> numberText(effect.number("per_rank", 0));
+            case "tag" -> effect.str("tag", "");
+            case "command" -> effect.str("command", "");
+            case "revoke" -> effect.str("revoke_command", "");
+            default -> "";
+        };
     }
 
     private static String nvl(String s) {
@@ -732,6 +889,11 @@ public final class TalentScreen extends Screen {
     }
 
     private void applyField(String key, String text) throws TalentFormatException {
+        if (key.equals(PICKER_SEARCH_FIELD)) {
+            pickerQuery = text;
+            pickerFilterCache = null;
+            return;
+        }
         if (key.startsWith("tree.")) {
             TalentTree tree = curTree();
             if (tree == null) throw new IllegalArgumentException(tr("当前没有天赋页"));
@@ -745,6 +907,10 @@ public final class TalentScreen extends Screen {
         }
         TalentNode node = curNode();
         if (node == null) throw new IllegalArgumentException(tr("当前没有选中的天赋"));
+        if (key.startsWith("eff.")) {
+            applyEffectField(node, key, text);
+            return;
+        }
         switch (key) {
             case "node.name" -> node.name = text.trim();
             case "node.icon" -> node.icon = text.trim();
@@ -752,6 +918,7 @@ public final class TalentScreen extends Screen {
             case "node.maxRank" -> node.maxRank = parseIntIn(text, tr("最大等级"), 1, 512);
             case "node.x" -> node.x = parseIntIn(text, tr("X 坐标"), -100000, 100000);
             case "node.y" -> node.y = parseIntIn(text, tr("Y 坐标"), -100000, 100000);
+            case "node.effectDesc" -> node.effectDescription = text;
             case "node.desc0", "node.desc1", "node.desc2" -> {
                 int index = key.equals("node.desc1") ? 1 : key.equals("node.desc2") ? 2 : 0;
                 List<String> lines = new ArrayList<>(node.description);
@@ -760,9 +927,56 @@ public final class TalentScreen extends Screen {
                 while (!lines.isEmpty() && lines.get(lines.size() - 1).isEmpty()) lines.remove(lines.size() - 1);
                 node.description = lines;
             }
-            case "node.effects" -> node.effects = TalentJson.parseEffects(text == null ? "" : text.trim());
             default -> throw new IllegalArgumentException(tr("未知字段 %s", key));
         }
+    }
+
+    private void applyEffectField(TalentNode node, String key, String text) {
+        String[] parts = key.split("\\.");
+        if (parts.length != 3) throw new IllegalArgumentException(tr("未知字段 %s", key));
+        int index;
+        try {
+            index = Integer.parseInt(parts[1]);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException(tr("未知字段 %s", key));
+        }
+        if (index < 0 || index >= node.effects.size()) throw new IllegalArgumentException(tr("当前没有该效果"));
+        TalentEffect effect = node.effects.get(index);
+        switch (parts[2]) {
+            case "amount" -> effect.raw.addProperty("amount",
+                    parseDoubleIn(text, tr("数值"), -1_000_000_000d, 1_000_000_000d));
+            case "perRank" -> effect.raw.addProperty("per_rank",
+                    parseDoubleIn(text, tr("每级"), -1_000_000_000d, 1_000_000_000d));
+            case "tag" -> effect.raw.addProperty("tag", text.trim());
+            case "command" -> effect.raw.addProperty("command", text.trim());
+            case "revoke" -> {
+                String value = text.trim();
+                if (value.isEmpty()) effect.raw.remove("revoke_command");
+                else effect.raw.addProperty("revoke_command", value);
+            }
+            default -> throw new IllegalArgumentException(tr("未知字段 %s", key));
+        }
+    }
+
+    private static double parseDoubleIn(String text, String label, double min, double max) {
+        double value;
+        try {
+            value = Double.parseDouble(text.trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException(tr("%s 必须是数字", label));
+        }
+        if (!Double.isFinite(value) || value < min || value > max) {
+            throw new IllegalArgumentException(tr("%s 必须在 %s–%s 之间", label, numberText(min), numberText(max)));
+        }
+        return value;
+    }
+
+    private static String numberText(double value) {
+        if (!Double.isFinite(value)) return "0";
+        if (value == Math.rint(value) && Math.abs(value) < 1_000_000_000_000d) {
+            return Long.toString((long) value);
+        }
+        return BigDecimal.valueOf(value).stripTrailingZeros().toPlainString();
     }
 
     private static int parseIntIn(String text, String label, int min, int max) {
@@ -781,6 +995,127 @@ public final class TalentScreen extends Screen {
     // ===========================================================================================
 
     private void handleAction(String id, boolean wasResetArmed, float mx, float my) {
+        if (id.equals("toggle_pages")) {
+            pagesOpen = !pagesOpen;
+            detailScroll = 0;
+            fitView();
+            return;
+        }
+        if (id.equals("toggle_detail")) {
+            detailOpen = !detailOpen;
+            fitView();
+            return;
+        }
+        if (id.equals("modal_bg")) {
+            if (pickerMode != null) closePicker();
+            else if (effectChooserOpen) effectChooserOpen = false;
+            return;
+        }
+        if (id.equals("pickerclose")) {
+            closePicker();
+            return;
+        }
+        if (id.equals("chooserclose")) {
+            effectChooserOpen = false;
+            return;
+        }
+        if (id.equals("picker_prev") || id.equals("picker_next")) {
+            ensurePickerFilter();
+            int pages = pickerPageCount();
+            pickerPage = clampInt(pickerPage + (id.equals("picker_next") ? 1 : -1), 0, Math.max(0, pages - 1));
+            focusPickerSearch();
+            return;
+        }
+        if (id.startsWith("pickres:")) {
+            int index;
+            try {
+                index = Integer.parseInt(id.substring("pickres:".length()));
+            } catch (NumberFormatException e) {
+                return;
+            }
+            choosePickerResult(index);
+            return;
+        }
+        if (id.equals("pick_icon_node")) {
+            openIconPicker("node.icon");
+            return;
+        }
+        if (id.equals("pick_icon_tree")) {
+            openIconPicker("tree.icon");
+            return;
+        }
+        if (id.startsWith("pick_attribute:")) {
+            int index;
+            try {
+                index = Integer.parseInt(id.substring("pick_attribute:".length()));
+            } catch (NumberFormatException e) {
+                return;
+            }
+            openAttributePicker(index);
+            return;
+        }
+        if (id.startsWith("pick_spell:")) {
+            int index;
+            try {
+                index = Integer.parseInt(id.substring("pick_spell:".length()));
+            } catch (NumberFormatException e) {
+                return;
+            }
+            openSpellPicker(index);
+            return;
+        }
+        if (id.equals("edit_effects_json")) {
+            openJsonEditor();
+            return;
+        }
+        if (id.equals("add_effect")) {
+            effectChooserOpen = true;
+            return;
+        }
+        if (id.startsWith("fxadd:")) {
+            addEffectTemplate(id.substring("fxadd:".length()));
+            effectChooserOpen = false;
+            return;
+        }
+        if (id.startsWith("delete_effect:")) {
+            int index;
+            try {
+                index = Integer.parseInt(id.substring("delete_effect:".length()));
+            } catch (NumberFormatException e) {
+                return;
+            }
+            TalentNode node = curNode();
+            if (node == null || index < 0 || index >= node.effects.size()) return;
+            node.effects.remove(index);
+            dirty = true;
+            setNotice(tr("已移除效果。"), C_MUTED, 2500);
+            return;
+        }
+        if (id.startsWith("effop:")) {
+            String[] parts = id.split(":");
+            if (parts.length != 3) return;
+            int index;
+            try {
+                index = Integer.parseInt(parts[1]);
+            } catch (NumberFormatException e) {
+                return;
+            }
+            TalentNode node = curNode();
+            if (node == null || index < 0 || index >= node.effects.size()) return;
+            String op = parts[2];
+            if (!op.equals("add") && !op.equals("multiply_base") && !op.equals("multiply_total")) return;
+            node.effects.get(index).raw.addProperty("operation", op);
+            dirty = true;
+            return;
+        }
+        if (id.equals("json:apply")) {
+            applyJsonEditor();
+            return;
+        }
+        if (id.equals("json:cancel")) {
+            closeJsonEditor(false);
+            return;
+        }
         if (id.equals("close")) {
             if (editMode && dirty) {
                 setNotice(tr("有未保存的修改：请先点「保存」，或点「放弃」退出编辑后再关闭。"), C_GOLD, 4500);
@@ -863,11 +1198,11 @@ public final class TalentScreen extends Screen {
             return;
         }
         if (id.equals("zoom_in")) {
-            zoomAt(VIEW_X + VIEW_W / 2f, VIEW_Y + VIEW_H / 2f, zoom * 1.15f);
+            zoomAt(viewX() + viewW() / 2f, VIEW_Y + VIEW_H / 2f, zoom * 1.15f);
             return;
         }
         if (id.equals("zoom_out")) {
-            zoomAt(VIEW_X + VIEW_W / 2f, VIEW_Y + VIEW_H / 2f, zoom / 1.15f);
+            zoomAt(viewX() + viewW() / 2f, VIEW_Y + VIEW_H / 2f, zoom / 1.15f);
             return;
         }
         if (id.equals("learn")) {
@@ -930,9 +1265,23 @@ public final class TalentScreen extends Screen {
             return;
         }
 
+        boolean nodeChanged = !nId.equals(nodeId);
+        boolean openedDetail = false;
+        if (!detailOpen) {
+            detailOpen = true;
+            openedDetail = true;
+            fitView();
+        }
         nodeId = nId;
+        if (nodeChanged) {
+            detailScroll = 0;
+            scrollToNewEffect = false;
+        }
         deleteArmedFor = null;
         if (editMode) {
+            // The click that expands a collapsed editor only opens the panel; starting
+            // a drag in the old view geometry would make the node jump.
+            if (openedDetail) return;
             draggingNode = true;
             dragNodeId = node.id;
             dragStartNodeX = node.x;
@@ -1014,7 +1363,7 @@ public final class TalentScreen extends Screen {
         try {
             template = switch (kind) {
                 case "attr" -> TalentJson.parseEffects("[{\"type\":\"attribute\",\"attribute\":\"irons_spellbooks:max_mana\",\"amount\":10,\"per_rank\":0,\"operation\":\"add\"}]").get(0);
-                case "spell" -> TalentJson.parseEffects("[{\"type\":\"spell\",\"spell\":\"irons_spellbooks:fireball\"}]").get(0);
+                case "spell" -> TalentJson.parseEffects("[{\"type\":\"spell\",\"spell\":\"irons_spellbooks:eldritch_blast\"}]").get(0);
                 case "tag" -> TalentJson.parseEffects("[{\"type\":\"tag\",\"tag\":\"irontalents:example\"}]").get(0);
                 case "cmd" -> TalentJson.parseEffects("[{\"type\":\"command\",\"command\":\"say %player% unlocked a talent\"}]").get(0);
                 default -> null;
@@ -1026,7 +1375,8 @@ public final class TalentScreen extends Screen {
         node.effects.add(template);
         dirty = true;
         deleteArmedFor = null;
-        setNotice(tr("已追加一条模板效果，请在上方「效果 JSON」里修改属性/法术 ID 与数值。"), C_ACCENT, 4200);
+        scrollToNewEffect = true;
+        setNotice(tr("已添加效果，请在下方填写参数与数值。"), C_ACCENT, 4200);
     }
 
     private void doSave() {
@@ -1066,11 +1416,17 @@ public final class TalentScreen extends Screen {
         g.pose().scale(uiScale, uiScale, 1f);
 
         drawBackdrop(g);
-        drawHeader(g, mx, my);
-        drawViewport(g, mx, my);
-        drawSidebar(g, mx, my);
-        drawDetailPanel(g, mx, my);
-        drawNotice(g);
+        if (anyModalOpen()) {
+            // Modal content is the only clickable thing while it is visible.
+            hits.clear();
+            drawModal(g, mx, my);
+        } else {
+            drawHeader(g, mx, my);
+            drawViewport(g, mx, my);
+            if (pagesOpen) drawSidebar(g, mx, my);
+            if (detailOpen) drawDetailPanel(g, mx, my);
+            drawNotice(g);
+        }
 
         g.pose().popPose();
     }
@@ -1091,10 +1447,12 @@ public final class TalentScreen extends Screen {
     }
 
     private void drawHeader(GuiGraphics g, float mx, float my) {
-        drawItemIcon(g, "irons_spellbooks:arcane_essence", 33, 28, 26);
-        g.drawString(font, "憧憬成为魔法大师", 54, 12, C_TEXT, true);
-        g.drawString(font, tr("ASPIRING MAGIC MASTER  ·  天赋树框架"), 55, 29, C_DIM, false);
-
+        actionButton(g, mx, my, "toggle_pages", 16, 14, 92, 28,
+                tr("天赋页") + (pagesOpen ? "  ▾" : "  ▸"),
+                pagesOpen ? STYLE_CYAN_ACTIVE : STYLE_GHOST, true);
+        actionButton(g, mx, my, "toggle_detail", 512, 14, 112, 28,
+                (editMode ? tr("作者编辑") : tr("天赋详情")) + (detailOpen ? "  ▾" : "  ▸"),
+                detailOpen ? STYLE_CYAN_ACTIVE : STYLE_GHOST, true);
         if (TalentClientState.spent > 0 || TalentClientState.totalRanks() > 0) {
             actionButton(g, mx, my, "reset", 632, 15, 72, 26,
                     resetArmed ? tr("确认重置") : tr("重置天赋"),
@@ -1102,7 +1460,6 @@ public final class TalentScreen extends Screen {
         }
         drawPointsChip(g, 712, 12, 198, 32);
         actionButton(g, mx, my, "close", 918, 14, 26, 28, "×", STYLE_GHOST, true);
-        g.fill(16, 54, 944, 55, 0x662E2745);
     }
 
     private void drawPointsChip(GuiGraphics g, int x, int y, int w, int h) {
@@ -1156,7 +1513,7 @@ public final class TalentScreen extends Screen {
         box(g, x, y, w, h, 5, fill, border);
         int tw = font.width(label);
         g.drawString(font, label, x + (w - tw) / 2, y + (h - 8) / 2, text, shadow);
-        if (enabled) hits.put(id, new Hit(x, y, w, h));
+        if (enabled && hitAllowed(x, y, w, h)) hits.put(id, new Hit(x, y, w, h));
         return hover;
     }
 
@@ -1178,6 +1535,483 @@ public final class TalentScreen extends Screen {
         for (int i = 0; i < lines.size(); i++) {
             g.drawString(font, lines.get(i), x + 12, y + 6 + i * 10, noticeColor, false);
         }
+    }
+
+    // ===========================================================================================
+    // Rendering — modal overlays (search pickers, effect chooser, raw JSON window)
+    // ===========================================================================================
+
+    private boolean anyModalOpen() {
+        return pickerMode != null || effectChooserOpen || jsonEditorOpen;
+    }
+
+    private void drawModal(GuiGraphics g, float mx, float my) {
+        hits.put("modal_bg", new Hit(0, 0, VW, VH));
+        g.fill(0, 0, VW, VH, 0xB3000000);
+        if (pickerMode != null) drawPickerModal(g, mx, my);
+        else if (jsonEditorOpen) drawJsonEditor(g, mx, my);
+        else if (effectChooserOpen) drawEffectChooser(g, mx, my);
+    }
+
+    private void drawPickerModal(GuiGraphics g, float mx, float my) {
+        int x = 160, y = 44, w = 640, h = 456;
+        box(g, x, y, w, h, 10, 0xFF14101F, 0xFF5D4B95);
+        String title;
+        String subtitle;
+        String q = effectivePickerQuery();
+        if ("icon".equals(pickerMode)) {
+            title = tr("选择图标");
+            subtitle = q.isEmpty()
+                    ? tr("物品栏中的物品 — 输入关键字可搜索全部物品")
+                    : tr("搜索全部物品（按名称或 ID）");
+        } else if ("attribute".equals(pickerMode)) {
+            title = tr("选择属性");
+            subtitle = tr("整合包中的全部属性 · 铁魔法及附属优先，可搜索名称或 ID");
+        } else {
+            title = tr("选择法术");
+            subtitle = tr("当前启用的全部法术 · 可搜索名称或 ID");
+        }
+        g.drawString(font, title, x + 16, y + 10, C_GOLD, true);
+        g.drawString(font, trimToWidth(subtitle, w - 60), x + 16, y + 26, C_DIM, false);
+        actionButton(g, mx, my, "pickerclose", x + w - 30, y + 8, 20, 18, "×", STYLE_GHOST, true);
+        drawField(g, mx, my, PICKER_SEARCH_FIELD, x + 14, y + 40, w - 28, 20);
+
+        ensurePickerFilter();
+        int pages = pickerPageCount();
+        pickerPage = clampInt(pickerPage, 0, Math.max(0, pages - 1));
+        int total = pickerFiltered.size();
+        int start = pickerPage * PICKER_PAGE_SIZE;
+        int end = Math.min(total, start + PICKER_PAGE_SIZE);
+        int resultTop = y + 70;
+        int rowH = 33;
+        int colW = (w - 28 - 8) / 2;
+        String current = pickerCurrentId();
+        for (int i = start; i < end; i++) {
+            int slot = i - start;
+            int col = slot % 2;
+            int row = slot / 2;
+            int cellX = x + 14 + col * (colW + 8);
+            int cellY = resultTop + row * rowH;
+            if (cellY + rowH > resultTop + 10 * rowH) break;
+            PickEntry e = pickerFiltered.get(i);
+            boolean hover = in(mx, my, cellX, cellY, colW, rowH - 2);
+            boolean selected = e.id.equals(current);
+            box(g, cellX, cellY, colW, rowH - 2, 4, hover ? 0xFF2A2350 : 0x66130F1F,
+                    selected ? C_ACCENT : 0x00000000);
+            if ("icon".equals(pickerMode)) drawItemIcon(g, e.id, cellX + 16, cellY + 15, 16);
+            else drawGem(g, cellX + 16, cellY + 15, 5, e.related ? C_CYAN : C_ACCENT);
+            g.drawString(font, trimToWidth(e.name, colW - 36), cellX + 30, cellY + 4,
+                    selected ? C_GOLD : C_TEXT, false);
+            g.drawString(font, trimToWidth(e.id, colW - 36), cellX + 30, cellY + 15, C_DIM, false);
+            hits.put("pickres:" + i, new Hit(cellX, cellY, colW, rowH - 2));
+        }
+        if (total == 0) {
+            String empty = ("icon".equals(pickerMode) && q.isEmpty())
+                    ? tr("你的物品栏里没有可用物品，请输入关键字搜索全部物品。")
+                    : tr("没有匹配的结果。");
+            g.drawCenteredString(font, empty, x + w / 2, resultTop + 70, C_MUTED);
+        }
+        String paging = tr("第 %s / %s 页 · 共 %s 项", pickerPage + 1, pages, total);
+        g.drawString(font, paging, x + 16, y + h - 25, C_DIM, false);
+        int bw = 58;
+        actionButton(g, mx, my, "picker_prev", x + w - bw * 2 - 16, y + h - 30, bw, 20,
+                tr("上一页"), STYLE_GHOST, pickerPage > 0);
+        actionButton(g, mx, my, "picker_next", x + w - bw - 10, y + h - 30, bw, 20,
+                tr("下一页"), STYLE_GHOST, pickerPage + 1 < pages);
+    }
+
+    private void drawEffectChooser(GuiGraphics g, float mx, float my) {
+        int w = 460, h = 182;
+        int x = (VW - w) / 2, y = (VH - h) / 2;
+        box(g, x, y, w, h, 10, 0xFF14101F, 0xFF5D4B95);
+        g.drawCenteredString(font, tr("添加效果"), x + w / 2, y + 11, C_GOLD);
+        g.drawCenteredString(font, tr("选择要添加的效果类型："), x + w / 2, y + 26, C_DIM);
+        actionButton(g, mx, my, "chooserclose", x + w - 28, y + 6, 20, 18, "×", STYLE_GHOST, true);
+        int bw = (w - 28 - 18) / 4;
+        int by = y + 48;
+        actionButton(g, mx, my, "fxadd:attr", x + 14, by, bw, 72, tr("属性"), STYLE_PRIMARY, true);
+        actionButton(g, mx, my, "fxadd:spell", x + 14 + (bw + 6), by, bw, 72, tr("法术"), STYLE_PRIMARY, true);
+        actionButton(g, mx, my, "fxadd:tag", x + 14 + (bw + 6) * 2, by, bw, 72, tr("标签"), STYLE_GHOST, true);
+        actionButton(g, mx, my, "fxadd:cmd", x + 14 + (bw + 6) * 3, by, bw, 72, tr("指令"), STYLE_GHOST, true);
+        g.drawCenteredString(font, tr("属性效果可多条叠加；添加后可以删除。"), x + w / 2, y + h - 28, C_DIM);
+    }
+
+    private void drawJsonEditor(GuiGraphics g, float mx, float my) {
+        int x = 130, y = 24, w = 700, h = 492;
+        box(g, x, y, w, h, 10, 0xFF14101F, 0xFF5D4B95);
+        g.drawString(font, tr("效果 JSON（高级）"), x + 16, y + 10, C_GOLD, true);
+        g.drawString(font, trimToWidth(tr("给熟悉 JSON 的作者：直接编辑此节点的效果数组。Enter 换行，Ctrl+Enter 应用。"), w - 32),
+                x + 16, y + 25, C_DIM, false);
+        int tx = x + 14, ty = y + 42, tw = w - 28, th = h - 110;
+        jsonTextX = tx;
+        jsonTextY = ty;
+        jsonTextW = tw;
+        jsonTextH = th;
+        box(g, tx, ty, tw, th, 5, 0xFF0B0815, 0xFF453A68);
+        String[] lines = editText.split("\n", -1);
+        int lineHeight = 10;
+        int visible = Math.max(1, (th - 12) / lineHeight);
+        int cursorLine = jsonLineOfCursor();
+        if (lastJsonCursor != cursor) {
+            if (cursorLine < jsonScroll) jsonScroll = cursorLine;
+            else if (cursorLine >= jsonScroll + visible) jsonScroll = cursorLine - visible + 1;
+            lastJsonCursor = cursor;
+        }
+        jsonScroll = clampInt(jsonScroll, 0, Math.max(0, lines.length - visible));
+        int sx1 = Math.round(uiOffX + (tx + 1) * uiScale);
+        int sy1 = Math.round(uiOffY + (ty + 1) * uiScale);
+        int sx2 = Math.round(uiOffX + (tx + tw - 1) * uiScale);
+        int sy2 = Math.round(uiOffY + (ty + th - 1) * uiScale);
+        g.enableScissor(sx1, sy1, sx2, sy2);
+        for (int i = 0; i < visible; i++) {
+            int li = jsonScroll + i;
+            if (li >= lines.length) break;
+            g.drawString(font, lines[li], tx + 6, ty + 6 + i * lineHeight, C_TEXT, false);
+        }
+        if (focused != null && JSON_EDITOR_FIELD.equals(focused)
+                && cursorLine >= jsonScroll && cursorLine < jsonScroll + visible && (Util.getMillis() / 500) % 2 == 0) {
+            int start = cursor;
+            while (start > 0 && editText.charAt(start - 1) != '\n') start--;
+            int cx = tx + 6 + font.width(editText.substring(start, Math.min(cursor, editText.length())));
+            int cy = ty + 4 + (cursorLine - jsonScroll) * lineHeight;
+            g.fill(cx, cy, cx + 1, cy + 9, C_TEXT);
+        }
+        g.disableScissor();
+        if (lines.length > visible) {
+            int barTrackTop = ty + 6;
+            int barTrackH = th - 14;
+            int thumbH = Math.max(14, barTrackH * visible / lines.length);
+            int thumbY = barTrackTop + (barTrackH - thumbH) * jsonScroll / Math.max(1, lines.length - visible);
+            g.fill(tx + tw - 5, barTrackTop, tx + tw - 3, barTrackTop + barTrackH, 0x44241E38);
+            g.fill(tx + tw - 5, thumbY, tx + tw - 3, thumbY + thumbH, C_ACCENT_DEEP);
+        }
+        if (jsonError != null && !jsonError.isEmpty()) {
+            g.drawString(font, trimToWidth(jsonError, tw), tx, y + h - 58, C_RED, false);
+        }
+        actionButton(g, mx, my, "json:cancel", x + w - 142, y + h - 34, 62, 22, tr("取消"), STYLE_GHOST, true);
+        actionButton(g, mx, my, "json:apply", x + w - 74, y + h - 34, 60, 22, tr("应用"), STYLE_PRIMARY, true);
+        hits.put("field:" + JSON_EDITOR_FIELD, new Hit(tx, ty, tw, th));
+    }
+
+    private int jsonLineOfCursor() {
+        int line = 0;
+        int max = Math.min(cursor, editText.length());
+        for (int i = 0; i < max; i++) if (editText.charAt(i) == '\n') line++;
+        return line;
+    }
+
+    private void moveJsonCursor(int dir, boolean extend) {
+        int start = cursor;
+        while (start > 0 && editText.charAt(start - 1) != '\n') start--;
+        int end = cursor;
+        while (end < editText.length() && editText.charAt(end) != '\n') end++;
+        int col = cursor - start;
+        int target;
+        if (dir < 0) {
+            if (start <= 0) target = 0;
+            else {
+                int prevEnd = start - 1;
+                int prevStart = prevEnd;
+                while (prevStart > 0 && editText.charAt(prevStart - 1) != '\n') prevStart--;
+                target = prevStart + Math.min(col, prevEnd - prevStart);
+            }
+        } else {
+            if (end >= editText.length()) target = editText.length();
+            else {
+                int nextStart = end + 1;
+                int nextEnd = editText.indexOf('\n', nextStart);
+                if (nextEnd < 0) nextEnd = editText.length();
+                target = nextStart + Math.min(col, nextEnd - nextStart);
+            }
+        }
+        moveCursor(target, extend);
+    }
+
+    private void jsonLineEdge(boolean home, boolean extend) {
+        int start = cursor;
+        while (start > 0 && editText.charAt(start - 1) != '\n') start--;
+        int end = cursor;
+        while (end < editText.length() && editText.charAt(end) != '\n') end++;
+        moveCursor(home ? start : end, extend);
+    }
+
+    private void placeJsonCursor(float mx, float my) {
+        if (jsonTextW <= 0) return;
+        int visible = Math.max(1, (jsonTextH - 12) / 10);
+        String[] lines = editText.split("\n", -1);
+        int line = jsonScroll + clampInt((int) ((my - jsonTextY - 6) / 10), 0, visible - 1);
+        line = clampInt(line, 0, lines.length - 1);
+        int start = 0;
+        for (int i = 0; i < line; i++) start += lines[i].length() + 1;
+        int col = 0;
+        while (col < lines[line].length()
+                && font.width(lines[line].substring(0, col + 1)) <= mx - jsonTextX - 6) col++;
+        cursor = start + col;
+        selAnchor = cursor;
+        focused = JSON_EDITOR_FIELD;
+    }
+
+    private void openJsonEditor() {
+        TalentNode node = curNode();
+        if (node == null || !editMode) return;
+        pickerMode = null;
+        effectChooserOpen = false;
+        jsonEditorOpen = true;
+        jsonError = null;
+        jsonScroll = 0;
+        lastJsonCursor = -1;
+        focused = JSON_EDITOR_FIELD;
+        editText = TalentJson.effectsToJsonPretty(node.effects);
+        editOriginal = editText;
+        cursor = editText.length();
+        selAnchor = cursor;
+    }
+
+    private void closeJsonEditor(boolean applied) {
+        jsonEditorOpen = false;
+        jsonError = null;
+        jsonScroll = 0;
+        lastJsonCursor = -1;
+        if (focused != null && JSON_EDITOR_FIELD.equals(focused)) clearEditFocus();
+    }
+
+    private void applyJsonEditor() {
+        if (!jsonEditorOpen) return;
+        try {
+            List<TalentEffect> parsed = TalentJson.parseEffects(editText == null ? "" : editText.trim());
+            TalentNode node = curNode();
+            if (node == null) {
+                closeJsonEditor(false);
+                return;
+            }
+            node.effects = parsed;
+            dirty = true;
+            closeJsonEditor(true);
+            setNotice(tr("效果已更新。"), C_GREEN, 3000);
+        } catch (TalentFormatException e) {
+            jsonError = e.phrase.resolve();
+            setNotice(jsonError, C_RED, 5000);
+        }
+    }
+
+    // ---- searchable pickers ------------------------------------------------------------------
+
+    private static final int PICKER_PAGE_SIZE = 20;
+
+    private String effectivePickerQuery() {
+        if (PICKER_SEARCH_FIELD.equals(focused)) return editText == null ? "" : editText;
+        return pickerQuery == null ? "" : pickerQuery;
+    }
+
+    private void ensurePickerFilter() {
+        String q = effectivePickerQuery().trim().toLowerCase(Locale.ROOT);
+        if (q.equals(pickerFilterCache)) return;
+        pickerFilterCache = q;
+        pickerPage = 0;
+        pickerFiltered = new ArrayList<>();
+        if ("icon".equals(pickerMode) && q.isEmpty()) {
+            pickerFiltered.addAll(pickerInventory);
+            return;
+        }
+        for (PickEntry e : pickerAll) {
+            if (q.isEmpty() || e.name.toLowerCase(Locale.ROOT).contains(q)
+                    || e.id.toLowerCase(Locale.ROOT).contains(q)) {
+                pickerFiltered.add(e);
+            }
+        }
+    }
+
+    private int pickerPageCount() {
+        return Math.max(1, (pickerFiltered.size() + PICKER_PAGE_SIZE - 1) / PICKER_PAGE_SIZE);
+    }
+
+    private String pickerCurrentId() {
+        if ("icon".equals(pickerMode)) {
+            if ("tree.icon".equals(pickerIconTarget)) {
+                TalentTree tree = curTree();
+                return tree == null ? "" : nvl(tree.icon);
+            }
+            TalentNode node = curNode();
+            return node == null ? "" : nvl(node.icon);
+        }
+        TalentNode node = curNode();
+        if (node == null || pickerEffectIndex < 0 || pickerEffectIndex >= node.effects.size()) return "";
+        TalentEffect effect = node.effects.get(pickerEffectIndex);
+        return "attribute".equals(pickerMode) ? effect.str("attribute", "") : effect.str("spell", "");
+    }
+
+    private void openPickerCommon(String mode) {
+        if (!editMode) return;
+        clearEditFocus();
+        pickerMode = mode;
+        pickerQuery = "";
+        pickerFilterCache = null;
+        pickerFiltered = new ArrayList<>();
+        pickerPage = 0;
+        focused = PICKER_SEARCH_FIELD;
+        editText = "";
+        editOriginal = "";
+        cursor = 0;
+        selAnchor = 0;
+    }
+
+    private void openIconPicker(String target) {
+        openPickerCommon("icon");
+        pickerIconTarget = target;
+        pickerEffectIndex = -1;
+        pickerAll = buildItemEntries();
+        pickerInventory = buildInventoryEntries();
+    }
+
+    private void openAttributePicker(int effectIndex) {
+        openPickerCommon("attribute");
+        pickerIconTarget = null;
+        pickerEffectIndex = effectIndex;
+        pickerAll = buildAttributeEntries();
+        pickerInventory = new ArrayList<>();
+    }
+
+    private void openSpellPicker(int effectIndex) {
+        openPickerCommon("spell");
+        pickerIconTarget = null;
+        pickerEffectIndex = effectIndex;
+        pickerAll = buildSpellEntries();
+        pickerInventory = new ArrayList<>();
+    }
+
+    private void focusPickerSearch() {
+        if (pickerMode == null) return;
+        focused = PICKER_SEARCH_FIELD;
+        editText = pickerQuery == null ? "" : pickerQuery;
+        editOriginal = editText;
+        cursor = editText.length();
+        selAnchor = cursor;
+    }
+
+    private void closePicker() {
+        pickerMode = null;
+        pickerIconTarget = null;
+        pickerEffectIndex = -1;
+        pickerAll = new ArrayList<>();
+        pickerFiltered = new ArrayList<>();
+        pickerInventory = new ArrayList<>();
+        pickerQuery = "";
+        pickerFilterCache = null;
+        pickerPage = 0;
+        if (focused != null && PICKER_SEARCH_FIELD.equals(focused)) clearEditFocus();
+    }
+
+    private void choosePickerResult(int index) {
+        if (pickerMode == null || index < 0 || index >= pickerFiltered.size()) return;
+        PickEntry e = pickerFiltered.get(index);
+        String mode = pickerMode;
+        TalentNode node = curNode();
+        boolean ok = false;
+        if ("icon".equals(mode)) {
+            if ("tree.icon".equals(pickerIconTarget)) {
+                TalentTree tree = curTree();
+                if (tree != null) { tree.icon = e.id; ok = true; }
+            } else if (node != null) {
+                node.icon = e.id;
+                ok = true;
+            }
+        } else if (node != null && pickerEffectIndex >= 0 && pickerEffectIndex < node.effects.size()) {
+            TalentEffect effect = node.effects.get(pickerEffectIndex);
+            if ("attribute".equals(mode)) effect.raw.addProperty("attribute", e.id);
+            else effect.raw.addProperty("spell", e.id);
+            ok = true;
+        }
+        if (ok) {
+            dirty = true;
+            setNotice(tr("已选择：%s", e.name), C_GREEN, 2600);
+        }
+        closePicker();
+    }
+
+    private List<PickEntry> buildItemEntries() {
+        List<PickEntry> out = new ArrayList<>();
+        try {
+            for (Item item : ForgeRegistries.ITEMS.getValues()) {
+                if (item == Items.AIR) continue;
+                ResourceLocation rl = ForgeRegistries.ITEMS.getKey(item);
+                if (rl == null) continue;
+                ItemStack stack = new ItemStack(item);
+                out.add(new PickEntry(rl.toString(), stack.getHoverName().getString(), false));
+            }
+        } catch (Throwable ignored) {
+        }
+        out.sort((a, b) -> {
+            int c = a.name.compareToIgnoreCase(b.name);
+            return c != 0 ? c : a.id.compareTo(b.id);
+        });
+        return out;
+    }
+
+    private List<PickEntry> buildInventoryEntries() {
+        LinkedHashMap<String, PickEntry> map = new LinkedHashMap<>();
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.player != null) {
+                for (ItemStack stack : mc.player.getInventory().items) {
+                    if (stack == null || stack.isEmpty()) continue;
+                    ResourceLocation rl = ForgeRegistries.ITEMS.getKey(stack.getItem());
+                    if (rl == null) continue;
+                    String id = rl.toString();
+                    if (!map.containsKey(id)) map.put(id, new PickEntry(id, stack.getHoverName().getString(), false));
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return new ArrayList<>(map.values());
+    }
+
+    private List<PickEntry> buildAttributeEntries() {
+        List<PickEntry> out = new ArrayList<>();
+        try {
+            for (Attribute attr : ForgeRegistries.ATTRIBUTES.getValues()) {
+                ResourceLocation rl = ForgeRegistries.ATTRIBUTES.getKey(attr);
+                if (rl == null) continue;
+                String id = rl.toString();
+                String name = attributeName(id);
+                out.add(new PickEntry(id, name, isIronRelatedAttribute(id, name)));
+            }
+        } catch (Throwable ignored) {
+        }
+        out.sort((a, b) -> {
+            if (a.related != b.related) return a.related ? -1 : 1;
+            int c = a.name.compareToIgnoreCase(b.name);
+            return c != 0 ? c : a.id.compareTo(b.id);
+        });
+        return out;
+    }
+
+    private static boolean isIronRelatedAttribute(String id, String name) {
+        if (id.startsWith("irons_spellbooks:")) return true;
+        String s = (id + " " + name).toLowerCase(Locale.ROOT);
+        return s.contains("spell") || s.contains("mana") || s.contains("cast") || s.contains("cooldown")
+                || s.contains("magic") || name.contains("法术") || name.contains("法力") || name.contains("魔力")
+                || name.contains("吟唱") || name.contains("冷却");
+    }
+
+    private List<PickEntry> buildSpellEntries() {
+        LinkedHashMap<String, PickEntry> map = new LinkedHashMap<>();
+        try {
+            for (AbstractSpell spell : SpellRegistry.getEnabledSpells()) {
+                if (spell == null || spell == SpellRegistry.none()) continue;
+                ResourceLocation rl = spell.getSpellResource();
+                if (rl != null) {
+                    String id = rl.toString();
+                    if (!map.containsKey(id)) map.put(id, new PickEntry(id, spellName(id), true));
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        List<PickEntry> out = new ArrayList<>(map.values());
+        out.sort((a, b) -> {
+            int c = a.name.compareToIgnoreCase(b.name);
+            return c != 0 ? c : a.id.compareTo(b.id);
+        });
+        return out;
     }
 
     // ===========================================================================================
@@ -1254,8 +2088,8 @@ public final class TalentScreen extends Screen {
     // ===========================================================================================
 
     private void drawViewport(GuiGraphics g, float mx, float my) {
-        box(g, VIEW_X, VIEW_Y, VIEW_W, VIEW_H, 10, 0xE20B0916, C_PANEL_BORDER);
-        for (int gx = VIEW_X + 22; gx < VIEW_X + VIEW_W - 8; gx += 28) {
+        box(g, viewX(), VIEW_Y, viewW(), VIEW_H, 10, 0xE20B0916, C_PANEL_BORDER);
+        for (int gx = viewX() + 22; gx < viewX() + viewW() - 8; gx += 28) {
             for (int gy = VIEW_Y + 22; gy < VIEW_Y + VIEW_H - 8; gy += 28) {
                 g.fill(gx, gy, gx + 1, gy + 1, 0x14B79BFF);
             }
@@ -1274,9 +2108,9 @@ public final class TalentScreen extends Screen {
             return;
         }
 
-        int sx1 = Math.round(uiOffX + VIEW_X * uiScale);
+        int sx1 = Math.round(uiOffX + viewX() * uiScale);
         int sy1 = Math.round(uiOffY + VIEW_Y * uiScale);
-        int sx2 = Math.round(uiOffX + (VIEW_X + VIEW_W) * uiScale);
+        int sx2 = Math.round(uiOffX + (viewX() + viewW()) * uiScale);
         int sy2 = Math.round(uiOffY + (VIEW_Y + VIEW_H) * uiScale);
         g.enableScissor(sx1, sy1, sx2, sy2);
         drawConnections(g, tree);
@@ -1290,7 +2124,7 @@ public final class TalentScreen extends Screen {
     }
 
     private void drawEmptyState(GuiGraphics g, float mx, float my, boolean hasTree) {
-        int cx = VIEW_X + VIEW_W / 2;
+        int cx = viewX() + viewW() / 2;
         int cy = VIEW_Y + VIEW_H / 2 - 50;
         drawSigil(g, cx, cy);
         String title = hasTree ? tr("此页尚无天赋") : tr("尚未配置天赋");
@@ -1300,7 +2134,7 @@ public final class TalentScreen extends Screen {
         String line2 = TalentClientState.canEdit
                 ? (hasTree ? tr("在编辑模式中点击左下角「+ 新天赋」开始创建。") : tr("你可以进入作者编辑模式，用可视化的方式创建天赋树。"))
                 : tr("请联系整合包作者，或按 K 随时回来看看。");
-        g.drawCenteredString(font, trimToWidth(line2, VIEW_W - 60), cx, cy + 90, C_DIM);
+        g.drawCenteredString(font, trimToWidth(line2, viewW() - 60), cx, cy + 90, C_DIM);
         if (TalentClientState.canEdit && !editMode) {
             actionButton(g, mx, my, "enter_edit_main", cx - 84, cy + 110, 168, 28, tr("进入作者编辑模式"), STYLE_GOLD, true);
         }
@@ -1373,7 +2207,7 @@ public final class TalentScreen extends Screen {
     }
 
     private float nodeX(TalentNode node) {
-        return VIEW_X + VIEW_W / 2f + panX + node.x * (float) GRID * zoom;
+        return viewX() + viewW() / 2f + panX + node.x * (float) GRID * zoom;
     }
 
     private float nodeY(TalentNode node) {
@@ -1394,7 +2228,7 @@ public final class TalentScreen extends Screen {
             float cx = nodeX(node);
             float cy = nodeY(node);
             float r = NODE_R * zoom;
-            if (cx + r + 50 < VIEW_X || cx - r - 50 > VIEW_X + VIEW_W
+            if (cx + r + 50 < viewX() || cx - r - 50 > viewX() + viewW()
                     || cy + r + 34 < VIEW_Y || cy - r - 34 > VIEW_Y + VIEW_H) continue;
             drawNode(g, tree, node, cx, cy, r, mx, my);
         }
@@ -1422,7 +2256,7 @@ public final class TalentScreen extends Screen {
         int body = owned ? 0xFF241B30 : 0xFF151126;
 
         boolean hovered = in(mx, my, cx - r - 5, cy - r - 5, (r + 5) * 2, (r + 5) * 2)
-                && mx >= VIEW_X && mx <= VIEW_X + VIEW_W && my >= VIEW_Y && my <= VIEW_Y + VIEW_H;
+                && mx >= viewX() && mx <= viewX() + viewW() && my >= VIEW_Y && my <= VIEW_Y + VIEW_H;
 
         g.pose().pushPose();
         g.pose().translate(cx, cy, 0f);
@@ -1488,7 +2322,7 @@ public final class TalentScreen extends Screen {
     private void drawEditToolbar(GuiGraphics g, float mx, float my) {
         int y = 496;
         int h = 22;
-        int x = 204;
+        int x = viewX() + 12;
         actionButton(g, mx, my, "new_node", x, y, 80, h, tr("+ 新天赋"), STYLE_PRIMARY, true);
         x += 86;
         actionButton(g, mx, my, "link", x, y, 76, h, linkMode ? tr("完成连接") : tr("连接前置"),
@@ -1511,14 +2345,15 @@ public final class TalentScreen extends Screen {
     private static final int STYLE_CYAN_ACTIVE = 5;
 
     private void drawBottomHint(GuiGraphics g) {
-        g.drawString(font, tr("拖动空白处平移 · 滚轮缩放 · 点击节点查看详情"), 204, 502, C_DIM, false);
+        g.drawString(font, tr("拖动空白处平移 · 滚轮缩放 · 点击节点查看详情"), viewX() + 12, 502, C_DIM, false);
     }
 
     private void drawZoomControls(GuiGraphics g, float mx, float my) {
         int y = 496;
-        actionButton(g, mx, my, "fit", 568, y, 42, 22, tr("居中"), STYLE_GHOST, true);
-        actionButton(g, mx, my, "zoom_out", 614, y, 22, 22, "-", STYLE_GHOST, true);
-        actionButton(g, mx, my, "zoom_in", 640, y, 22, 22, "+", STYLE_GHOST, true);
+        int zx = viewX() + viewW() - 94;
+        actionButton(g, mx, my, "fit", zx, y, 42, 22, tr("居中"), STYLE_GHOST, true);
+        actionButton(g, mx, my, "zoom_out", zx + 46, y, 22, 22, "-", STYLE_GHOST, true);
+        actionButton(g, mx, my, "zoom_in", zx + 72, y, 22, 22, "+", STYLE_GHOST, true);
     }
 
     private void drawLinkBanner(GuiGraphics g) {
@@ -1528,9 +2363,9 @@ public final class TalentScreen extends Screen {
         } else {
             text = tr("连接模式：为「%s」点选前置（可多选）；再点源节点结束", trimToWidth(nodeName(linkSourceId), 90));
         }
-        text = trimToWidth(text, VIEW_W - 64);
+        text = trimToWidth(text, viewW() - 64);
         int w = font.width(text) + 20;
-        int x = VIEW_X + (VIEW_W - w) / 2;
+        int x = viewX() + (viewW() - w) / 2;
         int y = VIEW_Y + 9;
         box(g, x, y, w, 20, 6, 0xF2151226, C_CYAN);
         g.drawString(font, text, x + 10, y + 6, C_CYAN, false);
@@ -1609,24 +2444,15 @@ public final class TalentScreen extends Screen {
         g.fill(x, DETAIL_Y + 86, x + w, DETAIL_Y + 87, 0x662E2745);
 
         List<DLine> lines = new ArrayList<>();
-        if (node.description != null && !node.description.isEmpty()) {
-            List<String> desc = new ArrayList<>();
-            for (String para : node.description) {
-                desc.addAll(wrapLines(para, w));
-            }
-            if (desc.size() > 5) {
-                desc = new ArrayList<>(desc.subList(0, 5));
-                desc.set(4, trimToWidth(desc.get(4) + "…", w));
-            }
-            for (String line : desc) lines.add(new DLine(line, 0xFFE3DBF7, 0, 0));
-            lines.add(new DLine("", C_TEXT, 0, 4));
-        }
-
         int displayRank = rank > 0 ? rank : 1;
-        String effectHeading = tr("效果");
-        if (maxRank > 1) effectHeading = rank > 0 ? tr("效果 · 当前 %s 级", rank) : tr("效果 · 首级效果");
+        String effectHeading = tr("效果描述");
+        if (maxRank > 1) {
+            effectHeading = rank > 0 ? tr("效果描述 · 当前 %s 级", rank) : tr("效果描述 · 首级效果");
+        }
         lines.add(new DLine(effectHeading, C_ACCENT, 0, 6));
-        if (node.effects.isEmpty()) {
+        if (node.effectDescription != null && !node.effectDescription.isBlank()) {
+            addWrapped(lines, node.effectDescription, w, 0xFFE3DBF7, 0, 0);
+        } else if (node.effects.isEmpty()) {
             lines.add(new DLine(tr("无效果（仅作节点 / 前置）"), C_DIM, 0, 0));
         } else {
             for (TalentEffect effect : node.effects) {
@@ -1634,6 +2460,17 @@ public final class TalentScreen extends Screen {
                     lines.add(new DLine(trimToWidth(text, w - 10), 0xFFE3DBF7, C_GOLD, 0));
                 }
             }
+        }
+
+        if (node.description != null && !node.description.isEmpty()) {
+            lines.add(new DLine(tr("作者描述"), C_ACCENT, 0, 7));
+            List<String> desc = new ArrayList<>();
+            for (String para : node.description) desc.addAll(wrapLines(para, w));
+            if (desc.size() > 5) {
+                desc = new ArrayList<>(desc.subList(0, 5));
+                desc.set(4, trimToWidth(desc.get(4) + "…", w));
+            }
+            for (String line : desc) lines.add(new DLine(line, 0xFFE3DBF7, 0, 0));
         }
 
         lines.add(new DLine(tr("前置条件"), C_ACCENT, 0, 7));
@@ -1745,6 +2582,9 @@ public final class TalentScreen extends Screen {
     }
 
     private void drawPageEditor(GuiGraphics g, float mx, float my, TalentTree tree, int x, int w) {
+        detailScroll = 0;
+        detailMaxScroll = 0;
+        detailContentHeight = 0;
         int y = DETAIL_Y + 32;
         g.drawString(font, tr("页 ID：%s", tree.id), x, y, C_DIM, false);
         y += 18;
@@ -1752,7 +2592,9 @@ public final class TalentScreen extends Screen {
         drawField(g, mx, my, "tree.name", x + 42, y, w - 42, 18);
         y += 24;
         drawLabel(g, tr("图标"), x, y + 5);
-        drawField(g, mx, my, "tree.icon", x + 42, y, w - 42, 18);
+        drawField(g, mx, my, "tree.icon", x + 42, y, w - 42 - 44, 18);
+        actionButton(g, mx, my, "pick_icon_tree", x + w - 40, y, 40, 18,
+                tr("选择"), STYLE_GHOST, true);
         y += 24;
         drawLabel(g, tr("简介"), x, y + 5);
         drawField(g, mx, my, "tree.desc", x + 42, y, w - 42, 18);
@@ -1762,6 +2604,7 @@ public final class TalentScreen extends Screen {
         List<DLine> lines = new ArrayList<>();
         lines.add(new DLine(tr("编辑指南"), C_ACCENT, 0, 0));
         addWrapped(lines, tr("· 点选画布上的节点，可在右侧编辑它的名称、图标、消耗、等级、描述与效果。"), w, C_MUTED, 0, 0);
+        addWrapped(lines, tr("· 右侧内容较多时，在面板内滚动鼠标滚轮查看；效果用可视化卡片编辑，高级作者可用「效果 JSON」。"), w, C_MUTED, 0, 0);
         addWrapped(lines, tr("· 直接拖动节点可调整布局；坐标也可在右侧手动输入。"), w, C_MUTED, 0, 0);
         addWrapped(lines, tr("· 点左下角「+ 新天赋」添加节点。"), w, C_MUTED, 0, 0);
         addWrapped(lines, tr("· 点「连接前置」进入连线模式：先点子天赋，再依次点它的前置节点；再次点击源节点结束。"), w, C_MUTED, 0, 0);
@@ -1777,7 +2620,18 @@ public final class TalentScreen extends Screen {
     }
 
     private void drawNodeEditor(GuiGraphics g, float mx, float my, TalentTree tree, TalentNode node, int x, int w) {
-        int y = DETAIL_Y + 32;
+        int top = DETAIL_Y + 30;
+        int bottom = LEARN_BUTTON_Y - 4;
+        detailScroll = clampInt(detailScroll, 0, Math.max(0, detailMaxScroll));
+        hitClip = new int[]{top, bottom};
+        int sx1 = Math.round(uiOffX + (DETAIL_X + 4) * uiScale);
+        int sy1 = Math.round(uiOffY + top * uiScale);
+        int sx2 = Math.round(uiOffX + (DETAIL_X + DETAIL_W - 4) * uiScale);
+        int sy2 = Math.round(uiOffY + bottom * uiScale);
+        g.enableScissor(sx1, sy1, sx2, sy2);
+
+        int contentStart = top + 2;
+        int y = contentStart - detailScroll;
         g.drawString(font, tr("ID：%s", node.id), x, y, C_DIM, false);
         y += 16;
 
@@ -1786,7 +2640,10 @@ public final class TalentScreen extends Screen {
         y += 24;
 
         drawLabel(g, tr("图标"), x, y + 5);
-        drawField(g, mx, my, "node.icon", x + 42, y, w - 42, 18);
+        int chooseW = 40;
+        drawField(g, mx, my, "node.icon", x + 42, y, w - 42 - chooseW - 4, 18);
+        actionButton(g, mx, my, "pick_icon_node", x + w - chooseW, y, chooseW, 18,
+                tr("选择"), STYLE_GHOST, true);
         y += 24;
 
         drawLabel(g, tr("消耗"), x, y + 5);
@@ -1799,46 +2656,56 @@ public final class TalentScreen extends Screen {
         drawField(g, mx, my, "node.x", x + 14, y, 52, 18);
         drawLabel(g, "Y", x + 76, y + 5);
         drawField(g, mx, my, "node.y", x + 92, y, 52, 18);
-        y += 24;
-
-        drawLabel(g, tr("描述1"), x, y + 5);
-        drawField(g, mx, my, "node.desc0", x + 42, y, w - 42, 18);
-        y += 24;
-        drawLabel(g, tr("描述2"), x, y + 5);
-        drawField(g, mx, my, "node.desc1", x + 42, y, w - 42, 18);
-        y += 24;
-        drawLabel(g, tr("描述3"), x, y + 5);
-        drawField(g, mx, my, "node.desc2", x + 42, y, w - 42, 18);
         y += 26;
 
-        g.drawString(font, tr("效果 JSON"), x, y, C_MUTED, false);
-        y += 12;
-        drawField(g, mx, my, "node.effects", x, y, w, 18);
-        y += 23;
+        drawLabel(g, tr("效果描述"), x, y + 5);
+        y += 13;
+        drawField(g, mx, my, "node.effectDesc", x, y, w, 18);
+        y += 27;
 
-        int bw = (w - 12) / 4;
-        actionButton(g, mx, my, "fx_attr", x, y, bw, 20, tr("+属性"), STYLE_GHOST, true);
-        actionButton(g, mx, my, "fx_spell", x + bw + 4, y, bw, 20, tr("+法术"), STYLE_GHOST, true);
-        actionButton(g, mx, my, "fx_tag", x + (bw + 4) * 2, y, bw, 20, tr("+标签"), STYLE_GHOST, true);
-        actionButton(g, mx, my, "fx_cmd", x + (bw + 4) * 3, y, bw, 20, tr("+指令"), STYLE_GHOST, true);
-        y += 26;
+        drawLabel(g, tr("作者描述"), x, y + 5);
+        y += 13;
+        drawField(g, mx, my, "node.desc0", x, y, w, 18);
+        y += 20;
+        drawField(g, mx, my, "node.desc1", x, y, w, 18);
+        y += 20;
+        drawField(g, mx, my, "node.desc2", x, y, w, 18);
+        y += 27;
 
-        g.drawString(font, "attribute / spell / tag / command", x, y, C_DIM, false);
-        y += 14;
+        g.drawString(font, tr("效果"), x, y + 5, C_ACCENT, true);
+        int addW = 84, jsonW = 64;
+        int addX = x + w - addW;
+        int jsonX = addX - 4 - jsonW;
+        actionButton(g, mx, my, "add_effect", addX, y, addW, 18,
+                "+ " + tr("添加效果"), STYLE_PRIMARY, true);
+        actionButton(g, mx, my, "edit_effects_json", jsonX, y, jsonW, 18,
+                tr("效果 JSON"), STYLE_GHOST, true);
+        y += 24;
+        if (node.effects.isEmpty()) {
+            List<String> hint = wrapLines(tr("还没有效果。点「+ 添加效果」选择属性、法术、标签或指令。"), w);
+            for (int hi = 0; hi < Math.min(2, hint.size()); hi++) {
+                g.drawString(font, trimToWidth(hint.get(hi), w), x, y, C_DIM, false);
+                y += 11;
+            }
+            y += 8;
+        } else {
+            for (int i = 0; i < node.effects.size(); i++) {
+                y = drawEffectCard(g, mx, my, node, i, node.effects.get(i), x, y, w);
+                y += 6;
+            }
+        }
 
-        g.drawString(font, tr("前置"), x, y, C_ACCENT, false);
-        y += 12;
+        drawLabel(g, tr("前置"), x, y + 5);
+        y += 13;
         if (node.requires.isEmpty()) {
             List<String> hintLines = wrapLines(tr("无（起点天赋）。用左下角「连接前置」添加。"), w);
-            for (int hi = 0; hi < hintLines.size() && hi < 2; hi++) {
+            for (int hi = 0; hi < Math.min(2, hintLines.size()); hi++) {
                 g.drawString(font, trimToWidth(hintLines.get(hi), w), x, y, C_DIM, false);
                 y += 11;
             }
+            y += 4;
         } else {
-            int maxLines = Math.max(1, (LEARN_BUTTON_Y - 34 - y) / 11);
-            int shown = 0;
             for (Requirement req : node.requires) {
-                if (shown++ >= maxLines) break;
                 TalentNode target = tree.findNode(req.id);
                 if (target == null) {
                     g.drawString(font, trimToWidth(tr("缺失：%s", req.id), w), x, y, C_RED, false);
@@ -1849,14 +2716,108 @@ public final class TalentScreen extends Screen {
                 }
                 y += 11;
             }
-            if (node.requires.size() > maxLines) {
-                g.drawString(font, tr("……共 %s 个前置", node.requires.size()), x, y, C_DIM, false);
-            }
+            y += 4;
+        }
+
+        detailContentHeight = (y + detailScroll) - contentStart;
+        detailMaxScroll = Math.max(0, detailContentHeight - (bottom - top - 2));
+        if (scrollToNewEffect) {
+            scrollToNewEffect = false;
+            detailScroll = detailMaxScroll;
+        }
+        detailScroll = clampInt(detailScroll, 0, detailMaxScroll);
+        hitClip = null;
+        g.disableScissor();
+
+        if (detailMaxScroll > 0) {
+            int trackTop = top + 2;
+            int trackH = bottom - top - 6;
+            int thumbH = Math.max(18, trackH * (bottom - top) / Math.max(1, detailContentHeight));
+            int thumbY = trackTop + (trackH - thumbH) * detailScroll / Math.max(1, detailMaxScroll);
+            g.fill(DETAIL_X + DETAIL_W - 6, trackTop, DETAIL_X + DETAIL_W - 3, trackTop + trackH, 0x55241E38);
+            g.fill(DETAIL_X + DETAIL_W - 6, thumbY, DETAIL_X + DETAIL_W - 3, thumbY + thumbH, C_ACCENT_DEEP);
         }
 
         boolean armed = node.id.equals(deleteArmedFor);
         actionButton(g, mx, my, "delete_node", x, LEARN_BUTTON_Y, w, 28,
                 armed ? tr("再次点击确认删除") : tr("删除此天赋"), STYLE_DANGER, true);
+    }
+
+    private void pickerTrigger(GuiGraphics g, float mx, float my, String id, String title, String detail,
+                               int x, int y, int w, int h, int titleColor) {
+        boolean hover = in(mx, my, x, y, w, h);
+        box(g, x, y, w, h, 4, hover ? 0xFF1B1630 : 0xFF0B0815, hover ? 0xFF64549A : 0xFF362D50);
+        g.drawString(font, trimToWidth(title, w - 24), x + 7, y + 4, titleColor, false);
+        if (detail != null && !detail.isEmpty()) {
+            g.drawString(font, trimToWidth(detail, w - 24), x + 7, y + 15, C_DIM, false);
+        }
+        g.drawString(font, "▾", x + w - 12, y + 8, C_DIM, false);
+        if (hitAllowed(x, y, w, h)) hits.put(id, new Hit(x, y, w, h));
+    }
+
+    /** Draws one visual effect card and returns the y coordinate immediately below it. */
+    private int drawEffectCard(GuiGraphics g, float mx, float my, TalentNode node, int index,
+                               TalentEffect effect, int x, int y, int w) {
+        String type = effect.type == null ? "" : effect.type;
+        boolean attr = TalentEffect.ATTRIBUTE.equals(type);
+        boolean spell = TalentEffect.SPELL.equals(type);
+        boolean tag = TalentEffect.TAG.equals(type);
+        boolean cmd = TalentEffect.COMMAND.equals(type);
+        int h = attr ? 106 : spell ? 58 : tag ? 46 : cmd ? 68 : 50;
+        box(g, x, y, w, h, 6, 0xC7100D1C, 0xFF3D3358);
+        String label;
+        int badgeColor;
+        if (attr) { label = tr("属性"); badgeColor = C_CYAN; }
+        else if (spell) { label = tr("法术"); badgeColor = C_ACCENT; }
+        else if (tag) { label = tr("标签"); badgeColor = C_GOLD; }
+        else if (cmd) { label = tr("指令"); badgeColor = 0xFFFFA58F; }
+        else { label = tr("未知效果"); badgeColor = C_DIM; }
+        int lw = font.width(label);
+        box(g, x + 6, y + 4, lw + 10, 14, 4, 0xFF171223, badgeColor);
+        g.drawString(font, label, x + 11, y + 7, badgeColor, false);
+        actionButton(g, mx, my, "delete_effect:" + index, x + w - 24, y + 4, 18, 14, "×", STYLE_GHOST, true);
+
+        if (attr) {
+            String id = effect.str("attribute", "");
+            String name = id.isEmpty() ? tr("选择属性…") : attributeName(id);
+            String detail = id.isEmpty() ? tr("点击搜索所有属性") : id;
+            pickerTrigger(g, mx, my, "pick_attribute:" + index, name, detail,
+                    x + 6, y + 22, w - 12, 30, id.isEmpty() ? C_MUTED : C_TEXT);
+            String op = effect.str("operation", "add");
+            int opW = (w - 12 - 8) / 3;
+            int ox = x + 6;
+            String[] ops = {"add", "multiply_base", "multiply_total"};
+            String[] opLabels = {tr("加算"), tr("基础%"), tr("总值%")};
+            for (int oi = 0; oi < 3; oi++) {
+                actionButton(g, mx, my, "effop:" + index + ":" + ops[oi], ox, y + 56, opW, 18,
+                        opLabels[oi], op.equals(ops[oi]) ? STYLE_CYAN_ACTIVE : STYLE_GHOST, true);
+                ox += opW + 4;
+            }
+            int rowY = y + 82;
+            drawLabel(g, tr("数值"), x + 6, rowY + 5);
+            drawField(g, mx, my, "eff." + index + ".amount", x + 38, rowY, 76, 18);
+            drawLabel(g, tr("每级"), x + 116, rowY + 5);
+            drawField(g, mx, my, "eff." + index + ".perRank", x + 158, rowY, 74, 18);
+        } else if (spell) {
+            String id = effect.str("spell", "");
+            String name = id.isEmpty() ? tr("选择法术…") : spellName(id);
+            String detail = id.isEmpty() ? tr("点击搜索已启用的法术") : id;
+            pickerTrigger(g, mx, my, "pick_spell:" + index, name, detail,
+                    x + 6, y + 22, w - 12, 30, id.isEmpty() ? C_MUTED : C_TEXT);
+        } else if (tag) {
+            drawField(g, mx, my, "eff." + index + ".tag", x + 6, y + 22, w - 12, 18);
+        } else if (cmd) {
+            drawLabel(g, tr("执行指令"), x + 6, y + 27);
+            drawField(g, mx, my, "eff." + index + ".command", x + 48, y + 22, w - 54, 18);
+            drawLabel(g, tr("撤销指令"), x + 6, y + 49);
+            drawField(g, mx, my, "eff." + index + ".revoke", x + 48, y + 44, w - 54, 18);
+        } else {
+            List<String> lines = wrapLines(tr("无法可视化该效果，请使用「效果 JSON」编辑：%s", type), w - 16);
+            for (int li = 0; li < Math.min(2, lines.size()); li++) {
+                g.drawString(font, trimToWidth(lines.get(li), w - 16), x + 8, y + 22 + li * 10, C_MUTED, false);
+            }
+        }
+        return y + h;
     }
 
     private void drawLabel(GuiGraphics g, String label, int x, int y) {
@@ -1883,13 +2844,20 @@ public final class TalentScreen extends Screen {
                 g.drawString(font, trimToWidth(text.replace('\n', ' '), innerW), tx, ty, C_TEXT, false);
             }
         }
-        hits.put("field:" + key, new Hit(x, y, w, h));
+        if (hitAllowed(x, y, w, h)) hits.put("field:" + key, new Hit(x, y, w, h));
     }
 
     private String placeholderFor(String key) {
+        if (key.equals(PICKER_SEARCH_FIELD)) return tr("搜索名称或 ID…");
+        if (key.equals("node.effectDesc")) return tr("留空时按效果自动生成");
+        if (key.startsWith("eff.")) {
+            if (key.endsWith(".tag")) return "irontalents:example";
+            if (key.endsWith(".command")) return "say %player% unlocked a talent";
+            if (key.endsWith(".revoke")) return tr("可留空");
+            return "0";
+        }
         if (key.endsWith(".name") || key.endsWith(".desc") || key.matches("node.desc[0-2]")) return tr("未填写");
         if (key.endsWith(".icon")) return "minecraft:book";
-        if (key.equals("node.effects")) return "[]";
         return "";
     }
 
@@ -2215,6 +3183,18 @@ public final class TalentScreen extends Screen {
             this.y = y;
             this.w = w;
             this.h = h;
+        }
+    }
+
+    private static final class PickEntry {
+        final String id;
+        final String name;
+        final boolean related;
+
+        PickEntry(String id, String name, boolean related) {
+            this.id = id;
+            this.name = name;
+            this.related = related;
         }
     }
 }

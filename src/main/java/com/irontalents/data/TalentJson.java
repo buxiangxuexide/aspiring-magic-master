@@ -87,6 +87,7 @@ public final class TalentJson {
         node.id = optString(o, "id", "", where + ".id");
         node.name = optString(o, "name", "", where + ".name");
         node.description = parseDescription(o.get("description"), where + ".description");
+        node.effectDescription = optString(o, "effect_description", "", where + ".effect_description");
         node.icon = optString(o, "icon", "minecraft:enchanted_book", where + ".icon");
         node.x = optInt(o, "x", 0, where + ".x");
         node.y = optInt(o, "y", 0, where + ".y");
@@ -181,6 +182,13 @@ public final class TalentJson {
         return COMPACT.toJson(arr);
     }
 
+    /** Pretty-printed array for the separate effects JSON window. */
+    public static String effectsToJsonPretty(List<TalentEffect> effects) {
+        JsonArray arr = new JsonArray();
+        for (TalentEffect effect : effects) arr.add(effect.raw.deepCopy());
+        return PRETTY.toJson(arr);
+    }
+
     private static String optString(JsonObject o, String key, String fallback, String where) throws TalentFormatException {
         JsonElement e = o.get(key);
         if (e == null || e.isJsonNull()) return fallback;
@@ -244,6 +252,9 @@ public final class TalentJson {
         JsonArray desc = new JsonArray();
         if (node.description != null) for (String line : node.description) desc.add(line);
         o.add("description", desc);
+        if (node.effectDescription != null && !node.effectDescription.isEmpty()) {
+            o.addProperty("effect_description", node.effectDescription);
+        }
         o.addProperty("icon", node.icon);
         o.addProperty("x", node.x);
         o.addProperty("y", node.y);

@@ -7,6 +7,8 @@ public final class TalentNode {
     public String id = "";
     public String name = "";
     public List<String> description = new ArrayList<>();
+    /** Optional authored effect summary. Empty means "generate from effects". */
+    public String effectDescription = "";
     public String icon = "minecraft:enchanted_book";
     /** Position in grid cells. The client multiplies by its grid spacing. */
     public int x = 0;
