@@ -4,11 +4,11 @@
 >
 > **The mod ships no talent content.** There are no built-in talent pages, nodes, point sources or stats. Modpack authors create all content through the in-game visual editor or JSON.
 
-- Version: 1.0.0
+- Version: 1.0.1
 - Environment: Minecraft 1.20.1, Forge 47.4.29 (requires ≥ 47.4.0), Iron's Spells 'n Spellbooks 3.16.5+
 - Requires `irons_spellbooks` (and its dependencies) on both client and server.
 - Language: the full UI follows the game language — **English** (`en_us`) and **Simplified Chinese** (`zh_cn`).
-- Installation: put `irontalents-1.0.0.jar` into `mods/`. On first start, `config/irontalents-common.toml` is generated.
+- Installation: put `irontalents-1.0.1.jar` into `mods/`. On first start, `config/irontalents-common.toml` is generated.
 
 > The internal mod ID and jar file name remain `irontalents` (Forge derives its automatic module name from the jar filename, so an ASCII name is required). The Forge mod list, UI title and translations show **憧憬成为魔法大师**.
 >
@@ -214,7 +214,7 @@ $env:JAVA_HOME = 'C:\Program Files\Java\jdk-21.0.12'
 # First put the Iron's Spells 'n Spellbooks 3.16.5 jar into libs/ (third-party jars are not bundled in this repo):
 #   libs/irons_spellbooks-1.20.1-3.16.5.jar
 .\gradlew.bat build
-# Output: build/libs/irontalents-1.0.0.jar
+# Output: build/libs/irontalents-1.0.1.jar
 ```
 
 - Source: `src/main/java/com/irontalents/...`

@@ -6,11 +6,11 @@
 >
 > English documentation: [README.en.md](README.en.md)
 
-- 版本：1.0.0
+- 版本：1.0.1
 - 环境：Minecraft 1.20.1、Forge 47.4.29（要求 ≥ 47.4.0）、Iron's Spells 'n Spellbooks 3.16.5+
 - 依赖：必须同时安装 `irons_spellbooks`（及其依赖）。客户端与服务端都要安装本模组。
 - 语言：界面、按钮、提示、指令反馈和校验信息会跟随游戏语言自动切换（**简体中文 / English**）。作者写在 JSON 里的名称与描述按原文显示。
-- 安装：把 `irontalents-1.0.0.jar` 放进 `mods/` 即可。首次启动会生成 `config/irontalents-common.toml`。
+- 安装：把 `irontalents-1.0.1.jar` 放进 `mods/` 即可。首次启动会生成 `config/irontalents-common.toml`。
 - 内部 modId 与 jar 文件名保持 `irontalents`（Forge 会自动从 jar 文件名推导模块名，纯中文文件名会导致启动失败）；Forge 模组列表、界面标题和语言里的显示名称已改为「憧憬成为魔法大师」。这样也兼容已有存档、配置目录与指令。
 
 ![示例天赋树](docs/panel-example.webp)
@@ -245,7 +245,7 @@ $env:JAVA_HOME = 'C:\Program Files\Java\jdk-21.0.12'   # 任意 JDK 17+ 均可
 # 先把 Iron's Spells 'n Spellbooks 3.16.5 的 jar 放到 libs/（仓库不附带第三方 jar）
 # 文件名：libs/irons_spellbooks-1.20.1-3.16.5.jar
 .\gradlew.bat build
-# 产物：build/libs/irontalents-1.0.0.jar
+# 产物：build/libs/irontalents-1.0.1.jar
 ```
 
 - 源码：`src/main/java/com/irontalents/...`
