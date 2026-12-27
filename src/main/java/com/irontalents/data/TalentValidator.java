@@ -94,6 +94,14 @@ public final class TalentValidator {
             String treeLabel = tree.name.isBlank() ? tree.id : tree.name;
             if (tree.name == null || tree.name.isBlank()) err(v.errors, "%s 的名称不能为空", tw);
             checkIcon(tree.icon, new Phrase("%s 的图标", tw), v, registryChecks);
+            Set<String> ruleIds = new HashSet<>();
+            for (int ri = 0; ri < tree.pointRules.size(); ri++) {
+                TalentTrigger rule = tree.pointRules.get(ri);
+                if (rule != null && rule.id != null && !rule.id.isBlank() && !ruleIds.add(rule.id)) {
+                    err(v.errors, "%s：点数规则 ID 重复 → %s", tw, rule.id);
+                }
+                validateTrigger(rule, new Phrase("%s 的第 %s 条点数规则", tw, ri + 1), v, true, registryChecks);
+            }
 
             Set<String> nodeIds = new HashSet<>();
             Map<String, TalentNode> byId = new HashMap<>();
@@ -113,11 +121,18 @@ public final class TalentValidator {
                 if (node.maxRank < 1) err(v.errors, "%s：max_rank 必须 ≥ 1", ctx);
                 if (node.maxRank > 512) err(v.errors, "%s：max_rank 过大（最多 512）", ctx);
                 if (Math.abs(node.x) > 100000 || Math.abs(node.y) > 100000) err(v.errors, "%s：坐标过大", ctx);
+                if (node.shape == null || !TalentNode.SHAPES.contains(node.shape)) {
+                    err(v.errors, "%s：shape 只能是 %s", ctx, String.join(" / ", TalentNode.SHAPES));
+                }
                 checkIcon(node.icon, new Phrase("%s 的图标", ctx), v, registryChecks);
                 byId.put(node.id, node);
 
                 for (int ei = 0; ei < node.effects.size(); ei++) {
                     validateEffect(node.effects.get(ei), new Phrase("%s 的第 %s 个效果", ctx, ei + 1), v, registryChecks);
+                }
+                for (int tqi = 0; tqi < node.triggerRequires.size(); tqi++) {
+                    validateTrigger(node.triggerRequires.get(tqi), new Phrase("%s 的第 %s 个触发前置", ctx, tqi + 1),
+                            v, false, registryChecks);
                 }
             }
 
@@ -173,6 +188,86 @@ public final class TalentValidator {
             Item item = ForgeRegistries.ITEMS.getValue(rl);
             if (item == null || item == Items.AIR) {
                 err(v.warnings, "%s对应的物品不存在 → %s（将显示占位图标）", what, icon);
+            }
+        }
+    }
+
+    public static void validateTrigger(TalentTrigger trigger, Phrase where, Validation v,
+                                       boolean pointRule, boolean registryChecks) {
+        if (trigger == null) {
+            err(v.errors, "%s 为空", where);
+            return;
+        }
+        String type = trigger.type == null ? "" : trigger.type;
+        if (!TalentTrigger.isValidType(type)) {
+            err(v.errors, "%s：未知触发器类型 → %s（支持 advancement / block_place / block_break / item_use / spell_cast / entity_kill / xp_gain）",
+                    where, type);
+            return;
+        }
+        if (pointRule) {
+            checkId(trigger.id, new Phrase("%s 的 ID", where), v.errors);
+            if (trigger.points < 1 || trigger.points > 1_000_000) {
+                err(v.errors, "%s：points 必须在 1–1000000 之间", where);
+            }
+        }
+        if (trigger.isAdvancement()) {
+            if (trigger.count != 1) err(v.errors, "%s：成就触发器的 count 固定为 1（每个成就触发一次）", where);
+        } else if (trigger.count < 1 || trigger.count > 1_000_000) {
+            err(v.errors, "%s：count 必须在 1–1000000 之间", where);
+        }
+
+        if (trigger.usesTarget()) {
+            String target = trigger.normalizedTarget();
+            if (!TalentTrigger.ANY.equals(target)) {
+                ResourceLocation rl = ResourceLocation.tryParse(target);
+                if (rl == null) {
+                    err(v.errors, "%s：target 必须是合法的资源 ID（例如 minecraft:stone 或 minecraft:story/root），或留空 / * 表示任意",
+                            where);
+                } else if (registryChecks) {
+                    checkTriggerTarget(type, rl, target, where, v);
+                }
+            }
+        }
+    }
+
+    private static void checkTriggerTarget(String type, ResourceLocation rl, String target,
+                                           Phrase where, Validation v) {
+        switch (type) {
+            case TalentTrigger.BLOCK_PLACE, TalentTrigger.BLOCK_BREAK -> {
+                try {
+                    if (ForgeRegistries.BLOCKS.getValue(rl) == null) {
+                        err(v.warnings, "%s：找不到方块 %s（该触发不会生效）", where, target);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            case TalentTrigger.ITEM_USE -> {
+                try {
+                    Item item = ForgeRegistries.ITEMS.getValue(rl);
+                    if (item == null || item == Items.AIR) {
+                        err(v.warnings, "%s：找不到物品 %s（该触发不会生效）", where, target);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            case TalentTrigger.SPELL_CAST -> {
+                try {
+                    AbstractSpell spell = SpellRegistry.getSpell(rl);
+                    if (spell == null || spell == SpellRegistry.none() || !spell.isEnabled()) {
+                        err(v.warnings, "%s：找不到已启用的法术 %s（该触发不会生效）", where, target);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            case TalentTrigger.ENTITY_KILL -> {
+                try {
+                    if (ForgeRegistries.ENTITY_TYPES.getValue(rl) == null) {
+                        err(v.warnings, "%s：找不到实体类型 %s（该触发不会生效）", where, target);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            default -> {
             }
         }
     }

@@ -2,6 +2,9 @@ package com.irontalents.player;
 
 import com.irontalents.IronTalents;
 import com.irontalents.IronTalentsConfig;
+import com.irontalents.data.TalentDataManager;
+import com.irontalents.data.TalentDataset;
+import com.irontalents.data.TalentTree;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.server.MinecraftServer;
@@ -34,15 +37,24 @@ public final class WorldTalentData extends SavedData {
         PlayerTalentData existing = players.get(player.getUUID());
         if (existing != null) return existing;
         PlayerTalentData fresh = new PlayerTalentData();
+        int starting = 0;
         try {
-            fresh.points = IronTalentsConfig.STARTING_POINTS.get();
+            starting = IronTalentsConfig.STARTING_POINTS.get();
         } catch (Exception e) {
-            fresh.points = 0;
+            starting = 0;
+        }
+        fresh.markPoolsInitialized();
+        TalentDataset ds = TalentDataManager.get();
+        if (ds != null) {
+            for (TalentTree tree : ds.trees) {
+                fresh.pointsByTree.put(tree.id, Math.max(0, starting));
+                fresh.spentByTree.put(tree.id, 0);
+            }
         }
         players.put(player.getUUID(), fresh);
         setDirty();
-        IronTalents.LOGGER.debug("[憧憬成为魔法大师] Created talent data for {} with {} starting point(s)",
-                player.getGameProfile().getName(), fresh.points);
+        IronTalents.LOGGER.debug("[憧憬成为魔法大师] Created talent data for {} with {} starting point(s) per page",
+                player.getGameProfile().getName(), starting);
         return fresh;
     }
 

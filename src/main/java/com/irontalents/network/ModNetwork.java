@@ -16,12 +16,14 @@ import net.minecraftforge.network.simple.SimpleChannel;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Supplier;
 
 public final class ModNetwork {
-    private static final String PROTOCOL = "2";
+    private static final String PROTOCOL = "3";
     public static final SimpleChannel CHANNEL = NetworkRegistry.ChannelBuilder
             .named(new ResourceLocation(IronTalents.MODID, "main"))
             .networkProtocolVersion(() -> PROTOCOL)
@@ -71,18 +73,22 @@ public final class ModNetwork {
     public static final class SyncPayload {
         public final String datasetJson;
         public final Map<String, Integer> ranks;
-        public final int points;
-        public final int spent;
+        public final Map<String, Integer> pointsByTree;
+        public final Map<String, Integer> spentByTree;
+        public final Set<String> triggerReady;
         public final boolean canEdit;
         public final List<Phrase> errors;
         public final List<Phrase> warnings;
 
-        public SyncPayload(String datasetJson, Map<String, Integer> ranks, int points, int spent,
+        public SyncPayload(String datasetJson, Map<String, Integer> ranks,
+                           Map<String, Integer> pointsByTree, Map<String, Integer> spentByTree,
+                           Set<String> triggerReady,
                            boolean canEdit, List<Phrase> errors, List<Phrase> warnings) {
             this.datasetJson = datasetJson;
             this.ranks = ranks;
-            this.points = points;
-            this.spent = spent;
+            this.pointsByTree = pointsByTree;
+            this.spentByTree = spentByTree;
+            this.triggerReady = triggerReady;
             this.canEdit = canEdit;
             this.errors = errors;
             this.warnings = warnings;
@@ -90,8 +96,10 @@ public final class ModNetwork {
 
         public static void encode(SyncPayload msg, FriendlyByteBuf buf) {
             buf.writeUtf(msg.datasetJson, TalentDataManager.MAX_JSON_CHARS);
-            buf.writeInt(msg.points);
-            buf.writeInt(msg.spent);
+            writeIntMap(buf, msg.pointsByTree);
+            writeIntMap(buf, msg.spentByTree);
+            buf.writeVarInt(msg.triggerReady.size());
+            for (String key : msg.triggerReady) buf.writeUtf(key, 512);
             buf.writeBoolean(msg.canEdit);
             buf.writeVarInt(msg.ranks.size());
             for (Map.Entry<String, Integer> e : msg.ranks.entrySet()) {
@@ -104,8 +112,11 @@ public final class ModNetwork {
 
         public static SyncPayload decode(FriendlyByteBuf buf) {
             String json = buf.readUtf(TalentDataManager.MAX_JSON_CHARS);
-            int points = buf.readInt();
-            int spent = buf.readInt();
+            Map<String, Integer> pointsByTree = readIntMap(buf);
+            Map<String, Integer> spentByTree = readIntMap(buf);
+            int readyCount = buf.readVarInt();
+            Set<String> triggerReady = new LinkedHashSet<>();
+            for (int i = 0; i < readyCount; i++) triggerReady.add(buf.readUtf(512));
             boolean canEdit = buf.readBoolean();
             int n = buf.readVarInt();
             Map<String, Integer> ranks = new LinkedHashMap<>();
@@ -114,7 +125,7 @@ public final class ModNetwork {
             }
             List<Phrase> errors = readPhrases(buf);
             List<Phrase> warnings = readPhrases(buf);
-            return new SyncPayload(json, ranks, points, spent, canEdit, errors, warnings);
+            return new SyncPayload(json, ranks, pointsByTree, spentByTree, triggerReady, canEdit, errors, warnings);
         }
 
         public static void handle(SyncPayload msg, Supplier<NetworkEvent.Context> ctx) {
@@ -127,6 +138,23 @@ public final class ModNetwork {
     private static void writePhrases(FriendlyByteBuf buf, List<Phrase> values) {
         buf.writeVarInt(values.size());
         for (Phrase p : values) Phrase.write(buf, p == null ? new Phrase("") : p);
+    }
+
+    private static void writeIntMap(FriendlyByteBuf buf, Map<String, Integer> values) {
+        buf.writeVarInt(values.size());
+        for (Map.Entry<String, Integer> e : values.entrySet()) {
+            buf.writeUtf(e.getKey(), 256);
+            buf.writeVarInt(e.getValue() == null ? 0 : Math.max(0, e.getValue()));
+        }
+    }
+
+    private static Map<String, Integer> readIntMap(FriendlyByteBuf buf) {
+        int size = buf.readVarInt();
+        Map<String, Integer> out = new LinkedHashMap<>();
+        for (int i = 0; i < size; i++) {
+            out.put(buf.readUtf(256), buf.readVarInt());
+        }
+        return out;
     }
 
     private static List<Phrase> readPhrases(FriendlyByteBuf buf) {

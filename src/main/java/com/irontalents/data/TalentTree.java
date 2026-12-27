@@ -9,6 +9,8 @@ public final class TalentTree {
     public String icon = "minecraft:enchanted_book";
     public String description = "";
     public List<TalentNode> talents = new ArrayList<>();
+    /** How players earn this page's own talent-point pool. */
+    public List<TalentTrigger> pointRules = new ArrayList<>();
 
     public TalentNode findNode(String nodeId) {
         if (nodeId == null) return null;

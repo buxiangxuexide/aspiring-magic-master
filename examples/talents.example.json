@@ -5,7 +5,15 @@
       "id": "example",
       "name": "示例天赋页（仅演示格式）",
       "icon": "minecraft:enchanted_book",
-      "description": "这一页只用于演示数据格式和效果类型。它不会随模组自动安装。复制本文件为 config/irontalents/talents.json 并执行 /irontalents reload 后，给自己发点即可看到示例。",
+      "description": "这一页只用于演示数据格式和效果类型。它不会随模组自动安装。复制本文件为 config/irontalents/talents.json 并执行 /irontalents reload 后，给自己发点即可看到示例。示例还会每破坏 8 个任意方块奖励 1 点本页点数，并演示一个累计破坏 3 个泥土解锁的触发前置节点。",
+      "point_rules": [
+        {
+          "id": "example_any_break",
+          "type": "block_break",
+          "count": 8,
+          "points": 1
+        }
+      ],
       "talents": [
         {
           "id": "root",
@@ -15,6 +23,7 @@
             "效果类型演示：attribute（固定加点）。"
           ],
           "icon": "irons_spellbooks:arcane_essence",
+          "shape": "hexagon",
           "x": 0,
           "y": 0,
           "cost": 1,
@@ -38,6 +47,7 @@
             "演示：attribute + 百分比乘区 + per_rank 成长。"
           ],
           "icon": "irons_spellbooks:fire_rune",
+          "shape": "star",
           "x": 0,
           "y": 1,
           "cost": 1,
@@ -68,6 +78,7 @@
             "重置天赋时，如果这个法术是天赋授予的，它会被收回。"
           ],
           "icon": "irons_spellbooks:common_ink",
+          "shape": "diamond",
           "x": -1,
           "y": 2,
           "cost": 2,
@@ -90,6 +101,7 @@
             "演示：也要求余烬亲和至少 1 级，以及带 rank 的前置写法。"
           ],
           "icon": "minecraft:book",
+          "shape": "shield",
           "x": 1,
           "y": 2,
           "cost": 2,
@@ -113,6 +125,36 @@
               "type": "command",
               "command": "say %player% 学会了示例仪式天赋（等级 %rank%）",
               "revoke_command": "say %player% 遗忘了示例仪式天赋"
+            }
+          ]
+        },
+        {
+          "id": "trigger_demo",
+          "name": "示例：触发前置",
+          "description": [
+            "演示 trigger_requires：累计破坏 3 个泥土后才会解锁。",
+            "本节点消耗为 0，只用于演示触发器前置；点数获取规则见本页 point_rules。"
+          ],
+          "icon": "minecraft:dirt",
+          "shape": "circle",
+          "x": 2,
+          "y": 2,
+          "cost": 0,
+          "max_rank": 1,
+          "requires": [
+            "root"
+          ],
+          "trigger_requires": [
+            {
+              "type": "block_break",
+              "target": "minecraft:dirt",
+              "count": 3
+            }
+          ],
+          "effects": [
+            {
+              "type": "tag",
+              "tag": "irontalents:example/trigger_demo"
             }
           ]
         }

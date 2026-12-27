@@ -12,12 +12,16 @@ import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.EntityArgument;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /** In-game commands for players, modpack authors and server operators. */
 public final class TalentCommands {
@@ -33,6 +37,16 @@ public final class TalentCommands {
                 if (key.startsWith(remaining)) {
                     builder.suggest(key);
                 }
+            }
+        }
+        return builder.buildFuture();
+    };
+
+    private static final SuggestionProvider<CommandSourceStack> SUGGEST_TREES = (ctx, builder) -> {
+        String remaining = builder.getRemainingLowerCase();
+        for (TalentTree tree : TalentDataManager.get().trees) {
+            if (tree != null && tree.id != null && tree.id.toLowerCase().startsWith(remaining)) {
+                builder.suggest(tree.id);
             }
         }
         return builder.buildFuture();
@@ -60,48 +74,49 @@ public final class TalentCommands {
                         .executes(ctx -> {
                             ServerPlayer player = ctx.getSource().getPlayer();
                             if (player == null) return failure(ctx, "请指定玩家");
-                            player.sendSystemMessage(pointsLine(player));
-                            return 1;
+                            return showAllPoints(ctx, player);
                         })
                         .then(Commands.literal("get")
                                 .executes(ctx -> {
                                     ServerPlayer player = ctx.getSource().getPlayer();
                                     if (player == null) return failure(ctx, "请指定玩家");
-                                    player.sendSystemMessage(pointsLine(player));
-                                    return 1;
+                                    return showAllPoints(ctx, player);
                                 })
                                 .then(Commands.argument("target", EntityArgument.player())
                                         .requires(src -> src.hasPermission(2))
                                         .executes(ctx -> {
                                             ServerPlayer target = EntityArgument.getPlayer(ctx, "target");
-                                            ctx.getSource().sendSuccess(() -> pointsLine(target), false);
-                                            return 1;
-                                        })))
+                                            return showAllPoints(ctx, target);
+                                        })
+                                        .then(Commands.argument("tree", StringArgumentType.word())
+                                                .suggests(SUGGEST_TREES)
+                                                .executes(ctx -> {
+                                                    ServerPlayer target = EntityArgument.getPlayer(ctx, "target");
+                                                    String treeId = StringArgumentType.getString(ctx, "tree");
+                                                    return showTreePoints(ctx, target, treeId);
+                                                }))))
                         .then(Commands.literal("add")
                                 .requires(src -> src.hasPermission(2))
                                 .then(Commands.argument("target", EntityArgument.player())
                                         .then(Commands.argument("amount", IntegerArgumentType.integer(1, 1_000_000))
                                                 .executes(ctx -> {
-                                                    ServerPlayer target = EntityArgument.getPlayer(ctx, "target");
-                                                    int amount = IntegerArgumentType.getInteger(ctx, "amount");
-                                                    int now = TalentService.addPoints(target, amount);
-                                                    ctx.getSource().sendSuccess(() -> Component.translatable(
-                                                            "已为 %s 增加 %s 个天赋点，当前可用 %s 点",
-                                                            nameOf(target), amount, now), false);
-                                                    return 1;
-                                                }))))
+                                                    return addPagePoints(ctx, null);
+                                                })
+                                                .then(Commands.argument("tree", StringArgumentType.word())
+                                                        .suggests(SUGGEST_TREES)
+                                                        .executes(ctx -> addPagePoints(ctx,
+                                                                StringArgumentType.getString(ctx, "tree")))))))
                         .then(Commands.literal("set")
                                 .requires(src -> src.hasPermission(2))
                                 .then(Commands.argument("target", EntityArgument.player())
                                         .then(Commands.argument("amount", IntegerArgumentType.integer(0, 1_000_000))
                                                 .executes(ctx -> {
-                                                    ServerPlayer target = EntityArgument.getPlayer(ctx, "target");
-                                                    int amount = IntegerArgumentType.getInteger(ctx, "amount");
-                                                    int now = TalentService.setPoints(target, amount);
-                                                    ctx.getSource().sendSuccess(() -> Component.translatable(
-                                                            "已将 %s 的可用天赋点设为 %s 点", nameOf(target), now), false);
-                                                    return 1;
-                                                })))))
+                                                    return setPagePoints(ctx, null);
+                                                })
+                                                .then(Commands.argument("tree", StringArgumentType.word())
+                                                        .suggests(SUGGEST_TREES)
+                                                        .executes(ctx -> setPagePoints(ctx,
+                                                                StringArgumentType.getString(ctx, "tree"))))))))
                 .then(Commands.literal("reset")
                         .executes(ctx -> {
                             ServerPlayer player = ctx.getSource().getPlayer();
@@ -196,9 +211,92 @@ public final class TalentCommands {
         return player.getGameProfile().getName();
     }
 
-    private static Component pointsLine(ServerPlayer player) {
-        PlayerTalentData pd = TalentService.data(player);
-        return Component.translatable("玩家 %s：可用天赋点 %s，已投入 %s，已学等级合计 %s",
-                nameOf(player), pd.points, pd.spent, pd.totalRanks());
+    private static int showAllPoints(CommandContext<CommandSourceStack> ctx, ServerPlayer target) {
+        TalentDataset ds = TalentDataManager.get();
+        if (ds.trees.isEmpty()) {
+            ctx.getSource().sendSuccess(() -> Component.translatable("当前没有任何天赋页"), false);
+            return 1;
+        }
+        PlayerTalentData pd = TalentService.data(target);
+        for (TalentTree tree : ds.trees) {
+            if (tree == null) continue;
+            ctx.getSource().sendSuccess(() -> pageLine(target, tree, pd), false);
+        }
+        return 1;
+    }
+
+    private static int showTreePoints(CommandContext<CommandSourceStack> ctx, ServerPlayer target, String treeId) {
+        TalentTree tree = TalentDataManager.get().findTree(treeId);
+        if (tree == null) return failure(ctx, "天赋页不存在：%s", treeId);
+        PlayerTalentData pd = TalentService.data(target);
+        ctx.getSource().sendSuccess(() -> pageLine(target, tree, pd), false);
+        return 1;
+    }
+
+    private static int addPagePoints(CommandContext<CommandSourceStack> ctx, String explicitTree)
+            throws CommandSyntaxException {
+        TalentDataset ds = TalentDataManager.get();
+        String treeId = resolveTree(ctx, ds, explicitTree);
+        if (treeId == null) return 0;
+        ServerPlayer target = EntityArgument.getPlayer(ctx, "target");
+        int amount = IntegerArgumentType.getInteger(ctx, "amount");
+        int now = TalentService.addPoints(target, treeId, amount);
+        TalentTree tree = ds.findTree(treeId);
+        ctx.getSource().sendSuccess(() -> Component.translatable(
+                "已为 %s 在天赋页 %s 增加 %s 个天赋点，当前可用 %s 点",
+                nameOf(target), treeLabel(tree), amount, now), false);
+        return 1;
+    }
+
+    private static int setPagePoints(CommandContext<CommandSourceStack> ctx, String explicitTree)
+            throws CommandSyntaxException {
+        TalentDataset ds = TalentDataManager.get();
+        String treeId = resolveTree(ctx, ds, explicitTree);
+        if (treeId == null) return 0;
+        ServerPlayer target = EntityArgument.getPlayer(ctx, "target");
+        int amount = IntegerArgumentType.getInteger(ctx, "amount");
+        int now = TalentService.setPoints(target, treeId, amount);
+        TalentTree tree = ds.findTree(treeId);
+        ctx.getSource().sendSuccess(() -> Component.translatable(
+                "已将 %s 在天赋页 %s 的可用天赋点设为 %s 点",
+                nameOf(target), treeLabel(tree), now), false);
+        return 1;
+    }
+
+    /** Resolves an omitted page when unambiguous; otherwise reports how to choose one. */
+    private static String resolveTree(CommandContext<CommandSourceStack> ctx, TalentDataset ds, String explicit) {
+        if (ds.trees.isEmpty()) {
+            failure(ctx, "当前没有任何天赋页");
+            return null;
+        }
+        if (explicit != null && !explicit.isBlank()) {
+            if (ds.findTree(explicit) == null) {
+                failure(ctx, "天赋页不存在：%s", explicit);
+                return null;
+            }
+            return explicit;
+        }
+        if (ds.trees.size() == 1) return ds.trees.get(0).id;
+        failure(ctx, "有多个天赋页，请指定页 ID：%s", treeIdList(ds));
+        return null;
+    }
+
+    private static String treeIdList(TalentDataset ds) {
+        List<String> ids = new ArrayList<>();
+        for (TalentTree tree : ds.trees) {
+            if (tree != null && tree.id != null) ids.add(tree.id);
+        }
+        return String.join(", ", ids);
+    }
+
+    private static String treeLabel(TalentTree tree) {
+        if (tree == null) return "?";
+        String name = tree.name == null ? "" : tree.name;
+        return name.isBlank() || name.equals(tree.id) ? tree.id : name + " (" + tree.id + ")";
+    }
+
+    private static Component pageLine(ServerPlayer player, TalentTree tree, PlayerTalentData pd) {
+        return Component.translatable("玩家 %s 的天赋页 %s：可用天赋点 %s，已投入 %s，已学等级合计 %s",
+                nameOf(player), treeLabel(tree), pd.points(tree.id), pd.spent(tree.id), pd.ranksInTree(tree.id));
     }
 }

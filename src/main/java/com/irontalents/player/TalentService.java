@@ -39,7 +39,13 @@ public final class TalentService {
     }
 
     public static PlayerTalentData data(ServerPlayer player) {
-        return WorldTalentData.get(player.server).getOrCreate(player);
+        WorldTalentData world = WorldTalentData.get(player.server);
+        PlayerTalentData pd = world.getOrCreate(player);
+        if (!pd.poolsMigrated()) {
+            pd.ensureMigrated(TalentDataManager.get());
+            if (pd.poolsMigrated()) world.setDirty();
+        }
+        return pd;
     }
 
     public static boolean canEdit(ServerPlayer player) {
@@ -52,8 +58,9 @@ public final class TalentService {
         return new ModNetwork.SyncPayload(
                 TalentDataManager.datasetJson(),
                 new LinkedHashMap<>(pd.ranks),
-                pd.points,
-                pd.spent,
+                new LinkedHashMap<>(pd.pointsByTree),
+                new LinkedHashMap<>(pd.spentByTree),
+                TalentTriggers.readyNodeKeys(player, pd, TalentDataManager.get()),
                 canEdit(player),
                 new ArrayList<>(TalentDataManager.errors()),
                 new ArrayList<>(TalentDataManager.warnings()));
@@ -77,6 +84,10 @@ public final class TalentService {
         return true;
     }
 
+    public static boolean prerequisitesMet(ServerPlayer player, PlayerTalentData pd, TalentTree tree, TalentNode node) {
+        return prerequisitesMet(pd, tree, node) && TalentTriggers.triggerRequirementsMet(player, pd, node);
+    }
+
     /** Player-initiated learn/rank-up. Server authoritative. */
     public static OpResult learn(ServerPlayer player, String treeId, String nodeId) {
         TalentDataset ds = TalentDataManager.get();
@@ -86,17 +97,17 @@ public final class TalentService {
         if (node == null) return fail("天赋不存在（数据可能已更新）");
 
         WorldTalentData world = WorldTalentData.get(player.server);
-        PlayerTalentData pd = world.getOrCreate(player);
+        PlayerTalentData pd = data(player);
         String key = node.key(treeId);
         int rank = pd.rank(key);
         if (rank >= node.maxRank) return fail("该天赋已满级");
-        if (!prerequisitesMet(pd, tree, node)) return fail("尚未满足前置天赋");
-        if (pd.points < node.cost) {
-            return fail("天赋点不足：需要 %s 点，当前只有 %s 点", node.cost, pd.points);
+        if (!prerequisitesMet(player, pd, tree, node)) return fail("尚未满足前置条件");
+        if (pd.points(treeId) < node.cost) {
+            return fail("天赋点不足：需要 %s 点，当前只有 %s 点", node.cost, pd.points(treeId));
         }
 
-        pd.points -= node.cost;
-        pd.spent += node.cost;
+        pd.setPoints(treeId, pd.points(treeId) - node.cost);
+        if (node.cost > 0) pd.spentByTree.merge(treeId, node.cost, Integer::sum);
         int newRank = rank + 1;
         pd.ranks.put(key, newRank);
         world.setDirty();
@@ -115,14 +126,16 @@ public final class TalentService {
     /** Resets every tree for this player and refunds exactly the points recorded as spent. */
     public static OpResult reset(ServerPlayer player) {
         WorldTalentData world = WorldTalentData.get(player.server);
-        PlayerTalentData pd = world.getOrCreate(player);
-        if (pd.ranks.isEmpty() && pd.spent == 0) return ok("当前没有已学习的天赋");
+        PlayerTalentData pd = data(player);
+        if (pd.ranks.isEmpty() && pd.totalSpent() == 0) return ok("当前没有已学习的天赋");
 
-        int refund = pd.spent;
+        int refund = pd.totalSpent();
         Map<String, Integer> previous = new LinkedHashMap<>(pd.ranks);
         pd.ranks.clear();
-        pd.spent = 0;
-        pd.points += refund;
+        for (Map.Entry<String, Integer> e : new ArrayList<>(pd.spentByTree.entrySet())) {
+            if (e.getValue() != null && e.getValue() > 0) pd.addPoints(e.getKey(), e.getValue());
+        }
+        pd.spentByTree.clear();
         world.setDirty();
 
         TalentEffects.reconcile(player, pd);
@@ -145,7 +158,7 @@ public final class TalentService {
         if (node == null) return fail("天赋不存在：%s", nodeId);
 
         WorldTalentData world = WorldTalentData.get(player.server);
-        PlayerTalentData pd = world.getOrCreate(player);
+        PlayerTalentData pd = data(player);
         String key = node.key(treeId);
         int rank = pd.rank(key);
         if (rank >= node.maxRank) return fail("该天赋已满级");
@@ -160,22 +173,22 @@ public final class TalentService {
         return ok("已直接授予「%s」第 %s 级（不消耗天赋点）", node.name, newRank);
     }
 
-    public static int addPoints(ServerPlayer player, int delta) {
+    public static int addPoints(ServerPlayer player, String treeId, int delta) {
         WorldTalentData world = WorldTalentData.get(player.server);
-        PlayerTalentData pd = world.getOrCreate(player);
-        pd.points = Math.max(0, pd.points + delta);
+        PlayerTalentData pd = data(player);
+        pd.addPoints(treeId, delta);
         world.setDirty();
         syncPlayer(player);
-        return pd.points;
+        return pd.points(treeId);
     }
 
-    public static int setPoints(ServerPlayer player, int value) {
+    public static int setPoints(ServerPlayer player, String treeId, int value) {
         WorldTalentData world = WorldTalentData.get(player.server);
-        PlayerTalentData pd = world.getOrCreate(player);
-        pd.points = Math.max(0, value);
+        PlayerTalentData pd = data(player);
+        pd.setPoints(treeId, value);
         world.setDirty();
         syncPlayer(player);
-        return pd.points;
+        return pd.points(treeId);
     }
 
     // ------------------------------------------------------------------ lifecycle
@@ -196,6 +209,7 @@ public final class TalentService {
 
     /** Called after the dataset changed (editor save, command reload). */
     public static void onConfigReloaded(MinecraftServer server) {
+        TalentTriggers.invalidate();
         List<ServerPlayer> players = server.getPlayerList().getPlayers();
         if (players.isEmpty()) return;
         WorldTalentData world = WorldTalentData.get(server);

@@ -8,9 +8,13 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
+import net.minecraft.resources.ResourceLocation;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 /**
  * Hand-written parser/serializer for the author-facing talent format.
@@ -69,6 +73,10 @@ public final class TalentJson {
         tree.icon = optString(o, "icon", "minecraft:enchanted_book", where + ".icon");
         tree.description = optString(o, "description", "", where + ".description");
 
+        JsonElement rulesEl = o.get("point_rules");
+        if (rulesEl != null) {
+            tree.pointRules = parseTriggersElement(rulesEl, where + ".point_rules", true);
+        }
         JsonElement talentsEl = o.get("talents");
         if (talentsEl != null) {
             if (!talentsEl.isJsonArray()) throw new TalentFormatException("%s.talents 必须是数组", where);
@@ -89,8 +97,12 @@ public final class TalentJson {
         node.description = parseDescription(o.get("description"), where + ".description");
         node.effectDescription = optString(o, "effect_description", "", where + ".effect_description");
         node.icon = optString(o, "icon", "minecraft:enchanted_book", where + ".icon");
-        node.x = optInt(o, "x", 0, where + ".x");
-        node.y = optInt(o, "y", 0, where + ".y");
+        String shape = optString(o, "shape", "circle", where + ".shape").trim().toLowerCase(Locale.ROOT);
+        node.shape = shape.isEmpty() ? "circle" : shape;
+        // Positions snap to the coarse grid. Rounding here also keeps files saved by
+        // earlier free-placement builds loadable instead of rejecting them.
+        node.x = Math.rint(optDouble(o, "x", 0, where + ".x"));
+        node.y = Math.rint(optDouble(o, "y", 0, where + ".y"));
         node.cost = optInt(o, "cost", 1, where + ".cost");
         node.maxRank = optInt(o, "max_rank", 1, where + ".max_rank");
 
@@ -101,6 +113,11 @@ public final class TalentJson {
             for (int i = 0; i < arr.size(); i++) {
                 node.requires.add(parseRequirement(arr.get(i), where + ".requires[" + i + "]"));
             }
+        }
+
+        JsonElement triggerReqEl = o.get("trigger_requires");
+        if (triggerReqEl != null) {
+            node.triggerRequires = parseTriggersElement(triggerReqEl, where + ".trigger_requires", false);
         }
 
         JsonElement effectsEl = o.get("effects");
@@ -123,6 +140,60 @@ public final class TalentJson {
         req.id = optString(o, "id", optString(o, "talent", "", where + ".id"), where + ".id");
         req.rank = optInt(o, "rank", 1, where + ".rank");
         return req;
+    }
+
+    private static List<TalentTrigger> parseTriggersElement(JsonElement el, String where, boolean pointRules)
+            throws TalentFormatException {
+        if (el == null || el.isJsonNull()) return new ArrayList<>();
+        if (!el.isJsonArray()) throw new TalentFormatException("%s 必须是数组", where);
+        List<TalentTrigger> out = new ArrayList<>();
+        JsonArray arr = el.getAsJsonArray();
+        for (int i = 0; i < arr.size(); i++) {
+            out.add(parseTrigger(arr.get(i), where + "[" + i + "]", pointRules));
+        }
+        if (pointRules) ensureTriggerIds(out);
+        return out;
+    }
+
+    private static TalentTrigger parseTrigger(JsonElement el, String where, boolean pointRules)
+            throws TalentFormatException {
+        if (el == null || !el.isJsonObject()) throw new TalentFormatException("%s 必须是触发器对象", where);
+        JsonObject o = el.getAsJsonObject();
+        String type = optString(o, "type", "", where + ".type").trim().toLowerCase(Locale.ROOT);
+        String id = pointRules ? optString(o, "id", "", where + ".id").trim() : "";
+        String target = normalizeTriggerTarget(type, optString(o, "target", "", where + ".target"));
+        int count = optInt(o, "count", 1, where + ".count");
+        int points = pointRules ? optInt(o, "points", 1, where + ".points") : 1;
+        return new TalentTrigger(id, type, target, count, points);
+    }
+
+    /**
+     * Empty / "*" means any target. XP triggers have no target. Valid IDs are canonicalized
+     * (for example "stone" becomes "minecraft:stone"); malformed values are preserved so
+     * validation can report them with a useful location.
+     */
+    public static String normalizeTriggerTarget(String type, String raw) {
+        if (TalentTrigger.XP_GAIN.equals(type)) return TalentTrigger.ANY;
+        String text = raw == null ? "" : raw.trim();
+        if (text.isEmpty() || TalentTrigger.ANY.equals(text)) return TalentTrigger.ANY;
+        ResourceLocation rl = ResourceLocation.tryParse(text);
+        return rl == null ? text : rl.toString();
+    }
+
+    /** Fills in missing point-rule IDs. Existing IDs (including duplicates) are preserved for validation. */
+    public static void ensureTriggerIds(List<TalentTrigger> rules) {
+        Set<String> used = new HashSet<>();
+        for (TalentTrigger rule : rules) {
+            if (rule.id != null && !rule.id.isBlank()) used.add(rule.id);
+        }
+        int next = 1;
+        for (TalentTrigger rule : rules) {
+            if (rule.id == null || rule.id.isBlank()) {
+                while (used.contains("rule_" + next)) next++;
+                rule.id = "rule_" + next;
+                used.add(rule.id);
+            }
+        }
     }
 
     private static List<String> parseDescription(JsonElement el, String where) throws TalentFormatException {
@@ -189,6 +260,26 @@ public final class TalentJson {
         return PRETTY.toJson(arr);
     }
 
+    /** Parses the arrays used by the trigger editor's raw JSON window. */
+    public static List<TalentTrigger> parseTriggers(String text, boolean pointRules) throws TalentFormatException {
+        if (text == null || text.isBlank()) return new ArrayList<>();
+        JsonElement el;
+        try {
+            el = JsonParser.parseString(text);
+        } catch (RuntimeException e) {
+            throw new TalentFormatException("JSON 语法错误：%s", rootMessage(e));
+        }
+        return parseTriggersElement(el, pointRules ? "point_rules" : "trigger_requires", pointRules);
+    }
+
+    public static String triggersToJsonPretty(List<TalentTrigger> triggers, boolean pointRules) {
+        JsonArray arr = new JsonArray();
+        if (triggers != null) {
+            for (TalentTrigger trigger : triggers) arr.add(triggerToJson(trigger, pointRules));
+        }
+        return PRETTY.toJson(arr);
+    }
+
     private static String optString(JsonObject o, String key, String fallback, String where) throws TalentFormatException {
         JsonElement e = o.get(key);
         if (e == null || e.isJsonNull()) return fallback;
@@ -206,6 +297,29 @@ public final class TalentJson {
             return (int) d;
         } catch (RuntimeException ex) {
             throw new TalentFormatException("%s 必须是整数", where);
+        }
+    }
+
+    private static double optDouble(JsonObject o, String key, double fallback, String where) throws TalentFormatException {
+        JsonElement e = o.get(key);
+        if (e == null || e.isJsonNull()) return fallback;
+        if (!e.isJsonPrimitive() || !e.getAsJsonPrimitive().isNumber()) throw new TalentFormatException("%s 必须是数字", where);
+        try {
+            double d = e.getAsDouble();
+            if (!Double.isFinite(d)) throw new NumberFormatException();
+            return d;
+        } catch (RuntimeException ex) {
+            throw new TalentFormatException("%s 必须是数字", where);
+        }
+    }
+
+    private static void addNumber(JsonObject o, String key, double value) {
+        if (!Double.isFinite(value)) value = 0;
+        value = Math.round(value * 1000.0) / 1000.0;
+        if (value == Math.rint(value) && Math.abs(value) < 1_000_000_000_000d) {
+            o.addProperty(key, (long) value);
+        } else {
+            o.addProperty(key, value);
         }
     }
 
@@ -242,6 +356,11 @@ public final class TalentJson {
         JsonArray talents = new JsonArray();
         for (TalentNode node : tree.talents) talents.add(nodeToJson(node));
         o.add("talents", talents);
+        if (tree.pointRules != null && !tree.pointRules.isEmpty()) {
+            JsonArray rules = new JsonArray();
+            for (TalentTrigger rule : tree.pointRules) rules.add(triggerToJson(rule, true));
+            o.add("point_rules", rules);
+        }
         return o;
     }
 
@@ -256,8 +375,11 @@ public final class TalentJson {
             o.addProperty("effect_description", node.effectDescription);
         }
         o.addProperty("icon", node.icon);
-        o.addProperty("x", node.x);
-        o.addProperty("y", node.y);
+        if (node.shape != null && !node.shape.isEmpty() && !"circle".equals(node.shape)) {
+            o.addProperty("shape", node.shape);
+        }
+        addNumber(o, "x", node.x);
+        addNumber(o, "y", node.y);
         o.addProperty("cost", node.cost);
         o.addProperty("max_rank", node.maxRank);
         JsonArray reqs = new JsonArray();
@@ -271,9 +393,24 @@ public final class TalentJson {
             }
         }
         o.add("requires", reqs);
+        if (node.triggerRequires != null && !node.triggerRequires.isEmpty()) {
+            JsonArray triggers = new JsonArray();
+            for (TalentTrigger trigger : node.triggerRequires) triggers.add(triggerToJson(trigger, false));
+            o.add("trigger_requires", triggers);
+        }
         JsonArray effects = new JsonArray();
         for (TalentEffect effect : node.effects) effects.add(effect.raw.deepCopy());
         o.add("effects", effects);
+        return o;
+    }
+
+    private static JsonObject triggerToJson(TalentTrigger trigger, boolean pointRules) {
+        JsonObject o = new JsonObject();
+        if (pointRules) o.addProperty("id", trigger.id == null ? "" : trigger.id);
+        o.addProperty("type", trigger.type == null ? "" : trigger.type);
+        if (trigger.usesTarget() && !trigger.targetIsAny()) o.addProperty("target", trigger.target.trim());
+        if (!trigger.isAdvancement() && trigger.count != 1) o.addProperty("count", trigger.count);
+        if (pointRules) o.addProperty("points", trigger.points);
         return o;
     }
 
