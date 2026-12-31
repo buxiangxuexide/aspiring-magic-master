@@ -5,7 +5,7 @@
       "id": "example",
       "name": "示例天赋页（仅演示格式）",
       "icon": "minecraft:enchanted_book",
-      "description": "这一页只用于演示数据格式和效果类型。它不会随模组自动安装。复制本文件为 config/irontalents/talents.json 并执行 /irontalents reload 后，给自己发点即可看到示例。示例还会每破坏 8 个任意方块奖励 1 点本页点数，并演示一个累计破坏 3 个泥土解锁的触发前置节点。",
+      "description": "这一页只用于演示数据格式和效果类型。它不会随模组自动安装。复制本文件为 config/talentatlas/talents.json 并执行 /talentatlas reload 后，给自己发点即可看到示例。示例还会每破坏 8 个任意方块奖励 1 点本页点数，并演示一个累计破坏 3 个泥土解锁的触发前置节点。",
       "point_rules": [
         {
           "id": "example_any_break",
@@ -65,7 +65,7 @@
             },
             {
               "type": "tag",
-              "tag": "irontalents:example/ember"
+              "tag": "talentatlas:example/ember"
             }
           ]
         },
@@ -154,7 +154,7 @@
           "effects": [
             {
               "type": "tag",
-              "tag": "irontalents:example/trigger_demo"
+              "tag": "talentatlas:example/trigger_demo"
             }
           ]
         }

@@ -1,4 +1,4 @@
-# 憧憬成为魔法大师
+# 天赋星图
 
 > 面向 **Minecraft 1.20.1 / Forge / Iron's Spells 'n Spellbooks** 的数据驱动天赋树**框架**。
 >
@@ -10,8 +10,8 @@
 - 环境：Minecraft 1.20.1、Forge 47.4.29（要求 ≥ 47.4.0）、Iron's Spells 'n Spellbooks 3.16.5+
 - 依赖：必须同时安装 `irons_spellbooks`（及其依赖）。客户端与服务端都要安装本模组。
 - 语言：界面、按钮、提示、指令反馈和校验信息会跟随游戏语言自动切换（**简体中文 / English**）。作者写在 JSON 里的名称与描述按原文显示。
-- 安装：把 `irontalents-1.0.2.jar` 放进 `mods/` 即可。首次启动会生成 `config/irontalents-common.toml`。
-- 内部 modId 与 jar 文件名保持 `irontalents`（Forge 会自动从 jar 文件名推导模块名，纯中文文件名会导致启动失败）；Forge 模组列表、界面标题和语言里的显示名称已改为「憧憬成为魔法大师」。这样也兼容已有存档、配置目录与指令。
+- 安装：把 `talentatlas-1.0.2.jar` 放进 `mods/` 即可。首次启动会生成 `config/talentatlas-common.toml`。
+- 内部 modId 与 jar 文件名保持 `talentatlas`（Forge 会自动从 jar 文件名推导模块名，纯中文文件名会导致启动失败）；Forge 模组列表、界面标题和语言里的显示名称已改为「天赋星图」。这样也兼容已有存档、配置目录与指令。
 
 ## v1.0.2 主要更新
 
@@ -20,7 +20,7 @@
 - **「触发前置」**：节点编辑器新增按钮；节点的 `requires` 与 `trigger_requires` 需同时满足。玩家详情会显示触发前置及是否已满足；触发进度持久保存，重置天赋不会清空。
 - **新 JSON 字段**：天赋页新增 `point_rules`，节点新增 `trigger_requires`，并继续支持完整原始 JSON 编辑。
 - **界面更新**：背景改为纯黑；顶栏整理为「天赋页 / 居中缩放 / 作者编辑 / 已获得天赋 / 点数获取（仅编辑模式）/ 重置天赋 / 本页可用天赋点」；「已获得天赋」是只读的独立浮窗，节点详情仍点击节点查看。
-- **按页点数命令**：`/irontalents points ...` 增加可选 `[天赋页ID]`；有多个天赋页且省略时，命令会列出可用 ID。
+- **按页点数命令**：`/talentatlas points ...` 增加可选 `[天赋页ID]`；有多个天赋页且省略时，命令会列出可用 ID。
 
 ![示例天赋树](docs/panel-example.webp)
 *全屏画布 + 上下悬浮窗：顶部「天赋页」浮条与底部节点详情浮窗默认收起，画布不被挤占；「已获得天赋」是独立浮窗，点击节点才从底部展开「天赋详情」。示例数据仅用于演示，不会随模组安装。*
@@ -38,7 +38,7 @@
 | 入口 | 说明 |
 | --- | --- |
 | 按 **K** | 打开 / 关闭天赋面板（可在「控制 → 按键绑定」中改键） |
-| `/irontalents open` | 打开面板；有命令权限的情况下也可用于其他玩家 |
+| `/talentatlas open` | 打开面板；有命令权限的情况下也可用于其他玩家 |
 | 顶栏右侧「重置天赋」 | 点击两次确认，清空全部已学天赋并按页**精确返还**已投入的天赋点 |
 
 面板功能：
@@ -53,7 +53,7 @@
   - **灰色**：前置未满足。
 - 学习由服务端校验：节点存在、未满级、所有普通前置达到要求等级、所有触发前置已满足、**本页点数**足够。点数不足 / 前置不足时按钮会直接说明原因。
 - 多级天赋：`cost` 是**每一级**的花费；升到下一级需要再次满足前置并支付 `cost`。
-- 所有效果由服务端根据「已学等级」推导，登录、重生、换维度、`/irontalents reload` 后会自动重新应用；不会因为客户端改包而刷天赋。
+- 所有效果由服务端根据「已学等级」推导，登录、重生、换维度、`/talentatlas reload` 后会自动重新应用；不会因为客户端改包而刷天赋。
 
 ### 获得天赋点
 
@@ -61,39 +61,39 @@
 
 ```mcfunction
 # 给某位在线玩家在指定天赋页 +1 点（需要 OP 2 / 命令方块 / 数据包函数等权限）
-irontalents points add <玩家名> 1 <天赋页ID>
+talentatlas points add <玩家名> 1 <天赋页ID>
 
 # 直接设为 5 点
-irontalents points set <玩家名> 5 <天赋页ID>
+talentatlas points set <玩家名> 5 <天赋页ID>
 
 # 查看自己 / 某人的点数（按页列出）
-irontalents points
-irontalents points get <玩家名>
-irontalents points get <玩家名> <天赋页ID>
+talentatlas points
+talentatlas points get <玩家名>
+talentatlas points get <玩家名> <天赋页ID>
 ```
 
 - 只有一个天赋页时，省略 `[天赋页ID]` 会自动使用该页；有多个天赋页时必须指定，省略时命令会列出可用的页 ID。
-- `config/irontalents-common.toml` 里的 `starting_points`（默认 `0`）决定**第一次创建该玩家天赋数据时每个已存在天赋页**的初始可用点数。只对新玩家数据生效，之后修改不会补发。
+- `config/talentatlas-common.toml` 里的 `starting_points`（默认 `0`）决定**第一次创建该玩家天赋数据时每个已存在天赋页**的初始可用点数。只对新玩家数据生效，之后修改不会补发。
 - 旧版本的单池玩家数据（全局 `points` / `spent`）首次加载时会迁移到第一个天赋页。
 
-> 玩家主动学习扣除的点数会按页记录为已投入点数；重置时按页原样返还。管理员用 `/irontalents learn` 免费授予的等级不会增加已投入点数。
-> 玩家进度按世界存档保存在 `<世界文件夹>/data/irontalents_players.dat`（Overworld 数据）。
+> 玩家主动学习扣除的点数会按页记录为已投入点数；重置时按页原样返还。管理员用 `/talentatlas learn` 免费授予的等级不会增加已投入点数。
+> 玩家进度按世界存档保存在 `<世界文件夹>/data/talentatlas_players.dat`（Overworld 数据）。
 
 ### 玩家指令速查
 
 | 指令 | 权限 | 用途 |
 | --- | --- | --- |
-| `/irontalents open` | 玩家自己 | 打开面板 |
-| `/irontalents points [get]` | 玩家自己 | 按天赋页查看自己的可用点数 / 已投入 / 等级数 |
-| `/irontalents reset` | 玩家自己 | 重置自己的全部天赋并返还点数 |
-| `/irontalents points get <玩家> [页ID]` | OP 2 | 查看他人全部或某一页点数 |
-| `/irontalents points add <玩家> <数量> [页ID]` | OP 2 | 给某一页增加点数；单页时可省略页 ID |
-| `/irontalents points set <玩家> <数量> [页ID]` | OP 2 | 设置某一页的可用点数；单页时可省略页 ID |
-| `/irontalents reset <玩家>` | OP 2 | 重置他人天赋 |
-| `/irontalents reload` | OP 2 | 重新读取 `talents.json`，并将变化同步给在线玩家 |
-| `/irontalents validate` | OP 2 | 检查数据并输出错误 / 警告 |
-| `/irontalents editor` | OP 2 | 以作者编辑模式打开面板 |
-| `/irontalents learn <玩家> <天赋页ID:天赋ID>` | OP 2 | 免费直接授予一级（无视前置与点数、不扣点），用于测试或奖励 |
+| `/talentatlas open` | 玩家自己 | 打开面板 |
+| `/talentatlas points [get]` | 玩家自己 | 按天赋页查看自己的可用点数 / 已投入 / 等级数 |
+| `/talentatlas reset` | 玩家自己 | 重置自己的全部天赋并返还点数 |
+| `/talentatlas points get <玩家> [页ID]` | OP 2 | 查看他人全部或某一页点数 |
+| `/talentatlas points add <玩家> <数量> [页ID]` | OP 2 | 给某一页增加点数；单页时可省略页 ID |
+| `/talentatlas points set <玩家> <数量> [页ID]` | OP 2 | 设置某一页的可用点数；单页时可省略页 ID |
+| `/talentatlas reset <玩家>` | OP 2 | 重置他人天赋 |
+| `/talentatlas reload` | OP 2 | 重新读取 `talents.json`，并将变化同步给在线玩家 |
+| `/talentatlas validate` | OP 2 | 检查数据并输出错误 / 警告 |
+| `/talentatlas editor` | OP 2 | 以作者编辑模式打开面板 |
+| `/talentatlas learn <玩家> <天赋页ID:天赋ID>` | OP 2 | 免费直接授予一级（无视前置与点数、不扣点），用于测试或奖励 |
 
 ---
 
@@ -103,7 +103,7 @@ irontalents points get <玩家名> <天赋页ID>
 
 条件：**单人存档的房主**（无论是否开作弊）或 **OP 2 级**玩家。
 
-1. 按 **K** 打开面板（或 `/irontalents editor`）。
+1. 按 **K** 打开面板（或 `/talentatlas editor`）。
 2. 面板采用 **全屏画布 + 上下悬浮窗**：画布占满窗口，不再被侧栏挤占。顶部 **「天赋页」** 按钮展开横向悬浮页栏；底部全宽编辑浮窗可用顶栏的 **「作者编辑」** 或浮窗右上角的「×」收起 / 展开。有权限的玩家在非编辑模式点顶栏 **「作者编辑」** 进入作者模式；空数据时也可点空状态里的 **「进入作者编辑模式」**。空数据时会自动创建一个「新天赋页」并打开底部编辑浮窗。
 3. 底部编辑浮窗（三栏横向布局：左栏基础信息、中栏描述与前置、右栏效果；效果列较长时在效果列内滚动鼠标滚轮）：
    - **页设置**：名称、图标（可输入物品 ID，也可点「选择」从物品栏选择或按名称/ID 搜索整合包全部物品）、简介。
@@ -115,14 +115,14 @@ irontalents points get <玩家名> <天赋页ID>
    - **触发前置**：中栏「前置」旁的 **「触发前置」** 按钮打开当前节点的 `trigger_requires` 窗口；添加后可用卡片填写目标、次数 / 经验值，或用 **「触发 JSON」** 直接编辑数组。触发前置与普通前置会同时显示在编辑稿里。
    - **效果**：改用可视化卡片列表，可同时添加多条。点 **「+ 添加效果」**，在弹出的选项里选 **属性 / 法术 / 标签 / 指令**。
      - **属性**：点卡片上的选择器，搜索整合包中已注册的全部属性（铁魔法命名空间与法力、法术、吟唱、冷却等相关的属性/附属优先显示）。填 **数值**、**每级**，再用 **加算 / 基础% / 总值%** 选择运算方式。多张属性卡可叠加；每张卡都能单独删除。
-     - **法术**：选择器列出当前启用的全部法术，可按名称或 ID 搜索（含附属）。属性默认最大法力 +10，法术默认邪术冲击波，标签默认 `irontalents:example`，指令默认 `say ...`。
+     - **法术**：选择器列出当前启用的全部法术，可按名称或 ID 搜索（含附属）。属性默认最大法力 +10，法术默认邪术冲击波，标签默认 `talentatlas:example`，指令默认 `say ...`。
      - **标签** / **指令**：直接填字段；指令卡还提供可选的撤销指令。
    - **效果 JSON（高级）**：效果区右上角的独立窗口，直接编辑当前节点的完整 `effects` 数组。窗口内会先格式化；Enter 换行、Ctrl+Enter 或「应用」提交，ESC 取消。普通作者用可视化卡片即可，不需要写 JSON。
    - **连接前置**：底部不再有连线按钮。**在画布上右键一个已有节点 → 选择「连接前置」**，再左键依次点击它的前置节点（再点一次前置可取消）；可以连续给同一个子天赋添加多个前置；再次点击源节点、在画布任意位置右键或按 Esc 结束。连错或造成循环时，保存前的校验会给出明确报错。
    - **删除此天赋**：第一次点会变成「再次点击确认删除」，确认后从当前编辑稿移除该节点，并自动清理其他节点上对它的前置引用。
    - **+ 新建天赋页**：在作者编辑模式展开顶部「天赋页」浮条，点右端「+ 新建天赋页」即可重新建页。页 ID 和节点 ID 由编辑器自动生成，不能在 GUI 中修改（需要改 ID 时请直接编辑 JSON）。
 4. 点击底部编辑浮窗左上角的 **「保存」**：客户端先检查、服务端再完整复查；通过后以 UTF-8 写入
-   `config/irontalents/talents.json`，同时把旧文件备份为 `talents.json.bak`，并立刻把新数据同步给在线玩家，重新应用已有天赋效果。
+   `config/talentatlas/talents.json`，同时把旧文件备份为 `talents.json.bak`，并立刻把新数据同步给在线玩家，重新应用已有天赋效果。
 5. 点 **「放弃」** 退出编辑并丢弃本次未保存的修改。有未保存修改时按 ESC 或点右上角关闭会被拦住，防止误丢稿。
 
 编辑器注意事项：
@@ -130,15 +130,15 @@ irontalents points get <玩家名> <天赋页ID>
 - 文本输入：点击输入框开始编辑；`Enter` 提交并退出该输入框，`ESC` 取消本输入框，`Tab` 提交；`Ctrl+A/C/X/V` 支持；中文名可以直接用剪贴板粘贴。点击别处会提交（无效数字会提示并还原该字段）。效果 JSON 窗口例外：`Enter` 换行、`Ctrl+Enter` 应用、`ESC` 关闭窗口。
 - 右键操作：**空白处右键 = 在最近的空闲网格位置新建天赋**；**已有节点上右键 = 节点菜单（连接前置）**。连线模式中右键会先结束连线。画布底部不再有「+ 新天赋」和「连接前置」两个按钮；「保存」「放弃」位于底部编辑浮窗标题栏，缩放/居中等按钮位于顶部标题栏。
 - 每次「保存」都会覆盖 `talents.json` 并把之前版本留一份 `.bak`；不保留多代历史。不建议同时手改文件又开着编辑模式保存。
-- 删除天赋页目前只能在 JSON / 文件层操作（并自行运行 `/irontalents reload` 或重启）。
+- 删除天赋页目前只能在 JSON / 文件层操作（并自行运行 `/talentatlas reload` 或重启）。
 - 编辑权限被拒绝时按钮不会出现，服务端也会拒绝保存包。
 
-### 方式 B：直接写 `config/irontalents/talents.json`
+### 方式 B：直接写 `config/talentatlas/talents.json`
 
-适合批量制作、复制粘贴、脚本生成。保存后用 `/irontalents reload` 热加载；如果无效，`/irontalents validate` 和日志会给出行号/节点级别的错误说明。
+适合批量制作、复制粘贴、脚本生成。保存后用 `/talentatlas reload` 热加载；如果无效，`/talentatlas validate` 和日志会给出行号/节点级别的错误说明。
 
 完整示例在 [`examples/talents.example.json`](examples/talents.example.json)。它**只是格式演示，不会随模组自动安装**。把它复制为
-`<游戏目录>/config/irontalents/talents.json` 后执行 `/irontalents reload`；只有这一个天赋页时，执行 `/irontalents points add <你> 6` 即可（多页时在末尾补 `example`）。按 K 可看到示例页：4 个常规节点 + 1 个累计破坏 3 个泥土后解锁的触发前置演示节点；示例页还会每破坏 8 个任意方块自动奖励 1 点本页点数。
+`<游戏目录>/config/talentatlas/talents.json` 后执行 `/talentatlas reload`；只有这一个天赋页时，执行 `/talentatlas points add <你> 6` 即可（多页时在末尾补 `example`）。按 K 可看到示例页：4 个常规节点 + 1 个累计破坏 3 个泥土后解锁的触发前置演示节点；示例页还会每破坏 8 个任意方块自动奖励 1 点本页点数。
 
 #### 数据模型
 
@@ -221,10 +221,10 @@ irontalents points get <玩家名> <天赋页ID>
 | --- | --- | --- |
 | `attribute` | `attribute`（必填）、`amount`（必填数字）、`per_rank`（可选数字）、`operation`（可选，`add` / `multiply_base` / `multiply_total`，默认 `add`） | 给玩家对应属性添加临时属性修饰器。实际数值 = `amount + per_rank × (r−1)`。`add` 对应原版 ADDITION；`multiply_base` / `multiply_total` 对应原版 MULTIPLY_BASE / MULTIPLY_TOTAL（例如 `multiply_total` 的 `0.05` = +5% 总乘区）。移除 / 重置时撤销我们添加的修饰器，不会动其他模组给的修饰器。 |
 | `spell` | `spell`（必填，例如 `irons_spellbooks:eldritch_blast`） | 解锁一个铁魔法中**需要学习**的法术（通过铁魔法自己的 `SyncedSpellData.learnSpell`，玩家会正常获得该法术的已学状态）。只记录**由天赋系统实际授予**的法术；玩家原本已学会的法术不会因为重置天赋而被忘记。重置或不再拥有该天赋时，只收回由我们授予的那些法术。**注意（3.16.5 实测）：** Iron's Spells 中只有 **邪术（Eldritch）学派**的学派标记启用了“需要学习”；火球术等其它学派的法术按铁魔法自身规则是默认已会的，`spell` 效果对它们不会产生可见解锁，校验器会给出警告。可用 ID 例：`irons_spellbooks:eldritch_blast`（邪术冲击波）、`irons_spellbooks:abyssal_shroud`（深渊庇佑）、`irons_spellbooks:sonic_boom`、`irons_spellbooks:planar_sight`、`irons_spellbooks:telekinesis`、`irons_spellbooks:sculk_tentacles`、`irons_spellbooks:pocket_dimension`。 |
-| `tag` | `tag`（必填，不能含空格） | 给玩家添加计分板 tag（`/tag` 同名系统），移除时收回。适合配合 KubeJS / 数据包 / 其他 mod 的 tag 条件。建议用带命名空间的唯一 tag，例如 `irontalents:example/ember`，避免误删别人的同名 tag。 |
+| `tag` | `tag`（必填，不能含空格） | 给玩家添加计分板 tag（`/tag` 同名系统），移除时收回。适合配合 KubeJS / 数据包 / 其他 mod 的 tag 条件。建议用带命名空间的唯一 tag，例如 `talentatlas:example/ember`，避免误删别人的同名 tag。 |
 | `command` | `command`（必填）、`revoke_command`（可选） | 每次获得这个天赋的一级时，以**玩家自己的命令源 + 权限等级 4**、屏蔽输出地执行一次 `command`；重置（或不再拥有该天赋时）对 `revoke_command` 执行一次。占位符：`%player%` 玩家名、`%uuid%` UUID 字符串、`%rank%` 刚学到的等级。每条命令前可带 `/`。 |
 
-关于 `command` 的边界：命令**不会**在登录 / 重生 / 普通 reload 时重新执行（避免刷奖励）；`revoke_command` 只在玩家被重置、其天赋被移除时执行。如果作者直接改 JSON 删掉一个带 `revoke_command` 的天赋，在线玩家已有的该天赋等级会留在存档里变成无效果数据，建议先让玩家 `/irontalents reset` 再删内容（或接受这一限制）。
+关于 `command` 的边界：命令**不会**在登录 / 重生 / 普通 reload 时重新执行（避免刷奖励）；`revoke_command` 只在玩家被重置、其天赋被移除时执行。如果作者直接改 JSON 删掉一个带 `revoke_command` 的天赋，在线玩家已有的该天赋等级会留在存档里变成无效果数据，建议先让玩家 `/talentatlas reset` 再删内容（或接受这一限制）。
 
 ### 铁魔法常用属性 ID（`attribute` 效果的 `attribute` 字段）
 
@@ -250,16 +250,16 @@ irontalents points get <玩家名> <天赋页ID>
 ```mcfunction
 # 数据包函数 / 命令方块 / FTB Quests 的命令奖励等
 # 多天赋页时必须带页 ID；只有一页时可省略末尾的页 ID
-execute as @s run irontalents points add @s 1 example
+execute as @s run talentatlas points add @s 1 example
 ```
 
 KubeJS（1.20.1）玩家首次登录示例 —— 以服务端身份执行，避免玩家没有 OP 的问题：
 
 ```js
-// kubejs/server_scripts/irontalents_rewards.js
+// kubejs/server_scripts/talentatlas_rewards.js
 const examplePageId = 'example'
 PlayerEvents.loggedIn(event => {
-  event.server.runCommandSilent(`irontalents points add ${event.player.username} 1 ${examplePageId}`)
+  event.server.runCommandSilent(`talentatlas points add ${event.player.username} 1 ${examplePageId}`)
 })
 ```
 
@@ -270,19 +270,19 @@ PlayerEvents.loggedIn(event => {
 ## 3. 数据、同步与兼容性
 
 - **服务端权威**：`talents.json` 由服务端读取并校验；客户端只负责显示与编辑请求。修改客户端文件不会获得天赋点或绕过前置。
-- **同步**：玩家登录时、打开面板请求时、学习 / 重置后、保存后、`/irontalents reload` 后，以及点数规则奖励 / 触发前置解锁时会发送数据快照（天赋定义 + 该玩家等级 / 各页点数与已投入 / 触发前置已满足的节点 / 权限）。多人服务器可用。
-- **本地化**：`assets/irontalents/lang/en_us.json` 与 `zh_cn.json` 覆盖全部内置界面与提示；每个客户端按自己的游戏语言解析服务端发来的消息，作者内容不会被机翻。
+- **同步**：玩家登录时、打开面板请求时、学习 / 重置后、保存后、`/talentatlas reload` 后，以及点数规则奖励 / 触发前置解锁时会发送数据快照（天赋定义 + 该玩家等级 / 各页点数与已投入 / 触发前置已满足的节点 / 权限）。多人服务器可用。
+- **本地化**：`assets/talentatlas/lang/en_us.json` 与 `zh_cn.json` 覆盖全部内置界面与提示；每个客户端按自己的游戏语言解析服务端发来的消息，作者内容不会被机翻。
 - **数据位置**：
-  - 天赋内容：`<游戏目录>/config/irontalents/talents.json`（首次进入编辑并保存时创建；默认不存在 = 空数据）
-  - 设置：`<游戏目录>/config/irontalents-common.toml`
-  - 玩家进度：`<存档>/data/irontalents_players.dat`（Overworld 的 SavedData；包含等级、各页点数、点数规则进度与触发前置进度）
-  - 自动备份：`<游戏目录>/config/irontalents/talents.json.bak`
+  - 天赋内容：`<游戏目录>/config/talentatlas/talents.json`（首次进入编辑并保存时创建；默认不存在 = 空数据）
+  - 设置：`<游戏目录>/config/talentatlas-common.toml`
+  - 玩家进度：`<存档>/data/talentatlas_players.dat`（Overworld 的 SavedData；包含等级、各页点数、点数规则进度与触发前置进度）
+  - 自动备份：`<游戏目录>/config/talentatlas/talents.json.bak`
 - **图标与图形**：`icon` 是节点内部显示的物品图标，任意已注册物品 ID（原版 / 铁魔法 / 其他模组均可）；物品需要在客户端存在，找不到时显示占位圆点，不会崩溃。`shape` 是节点外框形状，共五种，由作者在编辑器里可视化选择。
 - **渲染**：整个 UI 在 960×540 的虚拟画布中布局，自动按窗口缩放居中。背景为不透明纯黑；节点之间的前置连线为**直线**；节点外框和连线使用缓存的多边形/采样绘制，拖动时自动降低采样密度以保证流畅；节点内的物品图标按形状适配大小，减少过度像素化的观感。
 - **KubeJS**：没有硬依赖；通过 `tag` 效果、命令、各页点数或玩家进度数据与 KubeJS 配合即可。
 - **已知边界**：
   - 天赋效果只在玩家在线时应用；离线改数据后玩家上线会重新推导。
-  - 删除 / 重命名节点 ID 后，旧存档中该 ID 的等级会变成无法显示的遗留数据（不参与效果）；需要清理可对玩家 `/irontalents reset`，或保持 ID 稳定。
+  - 删除 / 重命名节点 ID 后，旧存档中该 ID 的等级会变成无法显示的遗留数据（不参与效果）；需要清理可对玩家 `/talentatlas reset`，或保持 ID 稳定。
   - 非成就触发不会回溯统计：新增一个此前从未累计过的 `(type, target)` 条件时，只从之后发生的事件开始计数；`advancement` 直接检查玩家当前完成状态。重置天赋不会清空点数规则和触发前置的累计进度。
   - 只有 `attribute`、`spell`、`tag`、`command` 这四种内置效果；没有硬编码的“每个法术减 X 冷却”专用效果，可用多个 `attribute` 加公式自行表达。
   - `command` 效果由作者数据驱动，等价于作者拥有管理员指令执行能力；请只让可信任的人编辑 `talents.json` 或在 OP 权限下进入编辑器。
@@ -297,10 +297,10 @@ $env:JAVA_HOME = 'C:\Program Files\Java\jdk-21.0.12'   # 任意 JDK 17+ 均可
 # 先把 Iron's Spells 'n Spellbooks 3.16.5 的 jar 放到 libs/（仓库不附带第三方 jar）
 # 文件名：libs/irons_spellbooks-1.20.1-3.16.5.jar
 .\gradlew.bat build
-# 产物：build/libs/irontalents-1.0.2.jar
+# 产物：build/libs/talentatlas-1.0.2.jar
 ```
 
-- 源码：`src/main/java/com/irontalents/...`
+- 源码：`src/main/java/com/talentatlas/...`
 - 关键类：
   - `data/TalentJson.java`、`data/TalentValidator.java`、`data/TalentTrigger.java`：JSON 模型 / 触发器 / 校验；
   - `player/TalentService.java`、`player/TalentEffects.java`、`player/TalentTriggers.java`、`player/TriggerEvents.java`、`player/PlayerTalentData.java`：按页点数、学习 / 重置、事件触发和效果；

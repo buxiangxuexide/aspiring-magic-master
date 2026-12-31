@@ -23,7 +23,7 @@ minecraft {
             workingDirectory project.file('run/client')
             property 'forge.logging.console.level', 'debug'
             mods {
-                irontalents {
+                talentatlas {
                     source sourceSets.main
                 }
             }
@@ -33,7 +33,7 @@ minecraft {
             args '--nogui'
             property 'forge.logging.console.level', 'debug'
             mods {
-                irontalents {
+                talentatlas {
                     source sourceSets.main
                 }
             }
@@ -42,7 +42,7 @@ minecraft {
             workingDirectory project.file('run/data')
             args '--mod', mod_id, '--all', '--output', file('src/generated/resources/'), '--existing', file('src/main/resources/')
             mods {
-                irontalents {
+                talentatlas {
                     source sourceSets.main
                 }
             }
@@ -83,7 +83,7 @@ tasks.named('processResources', ProcessResources).configure {
             mod_name               : mod_name,
             mod_license            : mod_license,
             mod_version            : mod_version,
-            mod_authors            : '憧憬成为魔法大师 contributors',
+            mod_authors            : '天赋星图 contributors',
             mod_description        : '数据驱动可视化天赋树框架（面向 Iron\'s Spells \'n Spellbooks），不内置具体天赋内容。 | A data-driven visual talent tree framework for Iron\'s Spells \'n Spellbooks. Ships no talent content.'
     ]
     inputs.properties replaceProperties
@@ -97,11 +97,11 @@ tasks.named('jar', Jar).configure {
     manifest {
         attributes([
                 'Specification-Title'     : mod_id,
-                'Specification-Vendor'    : 'irontalents',
+                'Specification-Vendor'    : 'talentatlas',
                 'Specification-Version'   : '1',
                 'Implementation-Title'    : project.name,
                 'Implementation-Version'  : project.jar.archiveVersion,
-                'Implementation-Vendor'   : 'irontalents'
+                'Implementation-Vendor'   : 'talentatlas'
         ])
     }
     finalizedBy 'reobfJar'
