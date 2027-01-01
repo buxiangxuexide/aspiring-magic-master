@@ -25,6 +25,8 @@ public final class PlayerTalentData {
     public final Map<String, Integer> ruleProgress = new LinkedHashMap<>();
     /** "type|target" (target "*" = any) -> lifetime progress for node trigger prerequisites. */
     public final Map<String, Integer> triggerProgress = new LinkedHashMap<>();
+    /** Last biome id the player was seen in; used by the biome_visit trigger. Empty = not checked yet. */
+    public String lastBiome = "";
     /** "treeId:talentId" -> owned rank. */
     public final Map<String, Integer> ranks = new LinkedHashMap<>();
     /** Tags this talent system granted; used to reconcile them safely. */
@@ -132,6 +134,7 @@ public final class PlayerTalentData {
         tag.put("spentByTree", intMap(spentByTree));
         tag.put("ruleProgress", intMap(ruleProgress));
         tag.put("triggerProgress", intMap(triggerProgress));
+        tag.putString("lastBiome", lastBiome == null ? "" : lastBiome);
         // Keep the old aggregate fields for readers of older builds. The new loader ignores
         // them whenever poolsMigrated is present.
         tag.putInt("points", totalPoints());
@@ -157,6 +160,8 @@ public final class PlayerTalentData {
         }
         readIntMap(tag.getCompound("ruleProgress"), data.ruleProgress);
         readIntMap(tag.getCompound("triggerProgress"), data.triggerProgress);
+        // Older saves have no lastBiome: getString returns "" for a missing key.
+        data.lastBiome = tag.getString("lastBiome");
         CompoundTag ranksTag = tag.getCompound("ranks");
         for (String key : ranksTag.getAllKeys()) {
             int r = ranksTag.getInt(key);

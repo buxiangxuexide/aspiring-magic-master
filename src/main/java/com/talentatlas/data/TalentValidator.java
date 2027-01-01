@@ -2,10 +2,16 @@ package com.talentatlas.data;
 
 import com.talentatlas.i18n.L10n;
 import com.talentatlas.i18n.Phrase;
+import net.minecraft.core.Registry;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.damagesource.DamageType;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.biome.Biome;
 import net.minecraftforge.registries.ForgeRegistries;
+import net.minecraftforge.server.ServerLifecycleHooks;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -87,7 +93,9 @@ public final class TalentValidator {
                 err(v.errors, "%s 为空", tw);
                 continue;
             }
-            checkId(tree.id, new Phrase("%s ID", tw), v.errors);
+            if (tree.id == null || ResourceLocation.tryParse(tree.id) == null) {
+                err(v.errors, "%s ID 必须是合法的命名空间 ID（例如 mypack:starter）→ %s", tw, tree.id);
+            }
             if (!treeIds.add(tree.id)) err(v.errors, "%s：天赋页 ID 重复 → %s", tw, tree.id);
             String treeLabel = tree.name.isBlank() ? tree.id : tree.name;
             if (tree.name == null || tree.name.isBlank()) err(v.errors, "%s 的名称不能为空", tw);
@@ -119,8 +127,19 @@ public final class TalentValidator {
                 if (node.maxRank < 1) err(v.errors, "%s：max_rank 必须 ≥ 1", ctx);
                 if (node.maxRank > 512) err(v.errors, "%s：max_rank 过大（最多 512）", ctx);
                 if (Math.abs(node.x) > 100000 || Math.abs(node.y) > 100000) err(v.errors, "%s：坐标过大", ctx);
-                if (node.shape == null || !TalentNode.SHAPES.contains(node.shape)) {
-                    err(v.errors, "%s：shape 只能是 %s", ctx, String.join(" / ", TalentNode.SHAPES));
+                String triggerMode = TalentNode.normalizeTriggerMode(node.triggerMode);
+                if (!TalentNode.TRIGGER_MODE_ALL.equals(triggerMode) && !TalentNode.TRIGGER_MODE_ANY.equals(triggerMode)) {
+                    err(v.errors, "%s：trigger_mode 只能是 all（全部满足）或 any（任意一个满足）→ %s", ctx, node.triggerMode);
+                }
+                String requireMode = TalentNode.normalizeRequireMode(node.requireMode);
+                if (!TalentNode.REQUIRE_MODE_ALL.equals(requireMode) && !TalentNode.REQUIRE_MODE_ANY.equals(requireMode)) {
+                    err(v.errors, "%s：require_mode 只能是 all（全部满足）或 any（任意一个满足）→ %s", ctx, node.requireMode);
+                }
+                if (node.texture != null && !node.texture.isBlank()) {
+                    ResourceLocation textureId = ResourceLocation.tryParse(node.texture.trim());
+                    if (textureId == null || !textureId.getPath().endsWith(".png")) {
+                        err(v.errors, "%s：texture 必须是带命名空间的 PNG 贴图路径，例如 mypack:textures/gui/node.png", ctx);
+                    }
                 }
                 checkIcon(node.icon, new Phrase("%s 的图标", ctx), v, registryChecks);
                 byId.put(node.id, node);
@@ -154,6 +173,25 @@ public final class TalentValidator {
                         err(v.errors, "%s：前置 %s 的要求等级必须 ≥ 1", ctx, req.id);
                     } else if (req.rank > target.maxRank) {
                         err(v.errors, "%s：前置 %s 只开放到 %s 级，却要求 %s 级", ctx, req.id, target.maxRank, req.rank);
+                    }
+                }
+                if (node.blockedBy != null) {
+                    Set<String> blockedSeen = new HashSet<>();
+                    for (Requirement req : node.blockedBy) {
+                        if (req == null || req.id == null || req.id.isBlank()) {
+                            err(v.errors, "%s：blocked_by ID 不能为空", ctx);
+                            continue;
+                        }
+                        if (req.id.equals(node.id)) err(v.errors, "%s：不能把自己作为 blocked_by", ctx);
+                        if (!blockedSeen.add(req.id)) err(v.errors, "%s：blocked_by 重复 → %s", ctx, req.id);
+                        TalentNode target = byId.get(req.id);
+                        if (target == null) {
+                            err(v.errors, "%s：blocked_by 不存在 → %s", ctx, req.id);
+                        } else if (req.rank < 1) {
+                            err(v.errors, "%s：blocked_by %s 的要求等级必须 ≥ 1", ctx, req.id);
+                        } else if (req.rank > target.maxRank) {
+                            err(v.errors, "%s：blocked_by %s 只开放到 %s 级，却要求 %s 级", ctx, req.id, target.maxRank, req.rank);
+                        }
                     }
                 }
             }
@@ -198,8 +236,8 @@ public final class TalentValidator {
         }
         String type = trigger.type == null ? "" : trigger.type;
         if (!TalentTrigger.isValidType(type)) {
-            err(v.errors, "%s：未知触发器类型 → %s（支持 advancement / block_place / block_break / item_use / entity_kill / xp_gain）",
-                    where, type);
+            err(v.errors, "%s：未知触发器类型 → %s（支持 %s）", where, type,
+                    String.join(" / ", TalentTrigger.TYPES));
             return;
         }
         if (pointRule) {
@@ -217,12 +255,21 @@ public final class TalentValidator {
         if (trigger.usesTarget()) {
             String target = trigger.normalizedTarget();
             if (!TalentTrigger.ANY.equals(target)) {
-                ResourceLocation rl = ResourceLocation.tryParse(target);
-                if (rl == null) {
-                    err(v.errors, "%s：target 必须是合法的资源 ID（例如 minecraft:stone 或 minecraft:story/root），或留空 / * 表示任意",
-                            where);
-                } else if (registryChecks) {
-                    checkTriggerTarget(type, rl, target, where, v);
+                if (TalentTrigger.targetIsTag(target)) {
+                    if (!TalentTrigger.supportsTagTarget(type)) {
+                        err(v.errors, "%s：触发器 %s 不支持标签 target（仅方块 / 物品 / 实体类型 / 生物群系触发器可写 #标签）→ %s",
+                                where, type, target);
+                    } else if (!TalentTrigger.isValidTagTarget(target)) {
+                        err(v.errors, "%s：target 标签必须是合法的标签 ID（例如 #minecraft:logs）→ %s", where, target);
+                    }
+                } else {
+                    ResourceLocation rl = ResourceLocation.tryParse(target);
+                    if (rl == null) {
+                        err(v.errors, "%s：target 必须是合法的资源 ID（例如 minecraft:stone 或 minecraft:story/root），或留空 / * 表示任意",
+                                where);
+                    } else if (registryChecks) {
+                        checkTriggerTarget(type, rl, target, where, v);
+                    }
                 }
             }
         }
@@ -230,8 +277,10 @@ public final class TalentValidator {
 
     private static void checkTriggerTarget(String type, ResourceLocation rl, String target,
                                            Phrase where, Validation v) {
+        // Tags are resolved at runtime; never look them up as plain registry IDs here.
+        if (TalentTrigger.targetIsTag(target)) return;
         switch (type) {
-            case TalentTrigger.BLOCK_PLACE, TalentTrigger.BLOCK_BREAK -> {
+            case TalentTrigger.BLOCK_PLACE, TalentTrigger.BLOCK_BREAK, TalentTrigger.BLOCK_INTERACT -> {
                 try {
                     if (ForgeRegistries.BLOCKS.getValue(rl) == null) {
                         err(v.warnings, "%s：找不到方块 %s（该触发不会生效）", where, target);
@@ -239,7 +288,8 @@ public final class TalentValidator {
                 } catch (Throwable ignored) {
                 }
             }
-            case TalentTrigger.ITEM_USE -> {
+            case TalentTrigger.ITEM_USE, TalentTrigger.ITEM_PICKUP, TalentTrigger.ITEM_CRAFTED,
+                    TalentTrigger.ITEM_SMELTED, TalentTrigger.ITEM_EQUIP -> {
                 try {
                     Item item = ForgeRegistries.ITEMS.getValue(rl);
                     if (item == null || item == Items.AIR) {
@@ -248,10 +298,38 @@ public final class TalentValidator {
                 } catch (Throwable ignored) {
                 }
             }
-            case TalentTrigger.ENTITY_KILL -> {
+            case TalentTrigger.ENTITY_KILL, TalentTrigger.ENTITY_INTERACT, TalentTrigger.ENTITY_HIT -> {
                 try {
                     if (ForgeRegistries.ENTITY_TYPES.getValue(rl) == null) {
                         err(v.warnings, "%s：找不到实体类型 %s（该触发不会生效）", where, target);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            case TalentTrigger.DAMAGE_TAKEN -> {
+                // Damage types live in the server's dynamic registry, so the lookup is only
+                // attempted while a server (and its loaded registries) is available.
+                try {
+                    MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
+                    if (server != null) {
+                        Registry<DamageType> registry = server.registryAccess().registryOrThrow(Registries.DAMAGE_TYPE);
+                        if (!registry.containsKey(rl)) {
+                            err(v.warnings, "%s：找不到伤害类型 %s（该触发不会生效）", where, target);
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            case TalentTrigger.BIOME_VISIT -> {
+                // Biomes are a dynamic registry too. Never fail validation when the server
+                // registries are not available (for example client-side parsing).
+                try {
+                    MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
+                    if (server != null) {
+                        Registry<Biome> registry = server.registryAccess().registryOrThrow(Registries.BIOME);
+                        if (!registry.containsKey(rl)) {
+                            err(v.warnings, "%s：找不到生物群系 %s（该触发不会生效）", where, target);
+                        }
                     }
                 } catch (Throwable ignored) {
                 }

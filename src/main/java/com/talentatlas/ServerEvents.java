@@ -1,8 +1,11 @@
 package com.talentatlas;
 
 import com.talentatlas.data.TalentDataManager;
+import com.talentatlas.data.TalentReloadListener;
 import com.talentatlas.player.TalentService;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraftforge.event.AddReloadListenerEvent;
+import net.minecraftforge.event.OnDatapackSyncEvent;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.server.ServerStartedEvent;
@@ -17,6 +20,18 @@ public final class ServerEvents {
     @SubscribeEvent
     public static void onServerStarted(ServerStartedEvent event) {
         TalentDataManager.load();
+    }
+
+    @SubscribeEvent
+    public static void onAddReloadListener(AddReloadListenerEvent event) {
+        event.addListener(new TalentReloadListener());
+    }
+
+    @SubscribeEvent
+    public static void onDatapackSync(OnDatapackSyncEvent event) {
+        if (event.getPlayer() == null) {
+            TalentService.onConfigReloaded(event.getPlayerList().getServer());
+        }
     }
 
     @SubscribeEvent

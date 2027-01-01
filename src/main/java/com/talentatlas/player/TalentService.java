@@ -55,6 +55,10 @@ public final class TalentService {
 
     public static ModNetwork.SyncPayload buildSync(ServerPlayer player) {
         PlayerTalentData pd = data(player);
+        // Bring the persisted player_level threshold up to date before building the ready set,
+        // so a player who is already above the level sees the node as learnable after login,
+        // respawn or a data reload. (No sync is triggered from here; this payload carries it.)
+        TalentTriggers.updatePlayerLevel(player);
         return new ModNetwork.SyncPayload(
                 TalentDataManager.datasetJson(),
                 new LinkedHashMap<>(pd.ranks),
@@ -76,12 +80,40 @@ public final class TalentService {
     }
 
     public static boolean prerequisitesMet(PlayerTalentData pd, TalentTree tree, TalentNode node) {
-        for (Requirement req : node.requires) {
-            TalentNode target = tree.findNode(req.id);
-            if (target == null) return false;
-            if (pd.rank(target.key(tree.id)) < req.rank) return false;
+        if (node.requires != null && !node.requires.isEmpty()) {
+            if (node.requireModeIsAny()) {
+                boolean anyMet = false;
+                for (Requirement req : node.requires) {
+                    if (requirementMet(pd, tree, req)) {
+                        anyMet = true;
+                        break;
+                    }
+                }
+                if (!anyMet) return false;
+            } else {
+                for (Requirement req : node.requires) {
+                    if (!requirementMet(pd, tree, req)) return false;
+                }
+            }
         }
-        return true;
+        // blocked_by is a negative condition: satisfying any entry forbids further learning/ranking.
+        return satisfiedBlockingRequirement(pd, tree, node) == null;
+    }
+
+    private static boolean requirementMet(PlayerTalentData pd, TalentTree tree, Requirement req) {
+        if (req == null) return false;
+        TalentNode target = tree.findNode(req.id);
+        if (target == null) return false;
+        return pd.rank(target.key(tree.id)) >= req.rank;
+    }
+
+    /** First blocked_by entry already satisfied by the player, or null when none blocks the node. */
+    public static Requirement satisfiedBlockingRequirement(PlayerTalentData pd, TalentTree tree, TalentNode node) {
+        if (node == null || node.blockedBy == null || node.blockedBy.isEmpty()) return null;
+        for (Requirement req : node.blockedBy) {
+            if (requirementMet(pd, tree, req)) return req;
+        }
+        return null;
     }
 
     public static boolean prerequisitesMet(ServerPlayer player, PlayerTalentData pd, TalentTree tree, TalentNode node) {
@@ -101,7 +133,16 @@ public final class TalentService {
         String key = node.key(treeId);
         int rank = pd.rank(key);
         if (rank >= node.maxRank) return fail("该天赋已满级");
-        if (!prerequisitesMet(player, pd, tree, node)) return fail("尚未满足前置条件");
+        if (!prerequisitesMet(player, pd, tree, node)) {
+            Requirement blocked = satisfiedBlockingRequirement(pd, tree, node);
+            if (blocked != null) {
+                TalentNode blocker = tree.findNode(blocked.id);
+                String blockerLabel = blocker == null ? blocked.id
+                        : (blocker.name == null || blocker.name.isBlank() ? blocker.id : blocker.name);
+                return fail("该天赋已被「%s」封锁，无法继续学习或升级", new Phrase(blockerLabel));
+            }
+            return fail("尚未满足前置条件");
+        }
         if (pd.points(treeId) < node.cost) {
             return fail("天赋点不足：需要 %s 点，当前只有 %s 点", node.cost, pd.points(treeId));
         }
@@ -118,9 +159,9 @@ public final class TalentService {
         syncPlayer(player);
 
         if (node.maxRank > 1) {
-            return ok("已学习「%s」（%s/%s 级），消耗 %s 点", node.name, newRank, node.maxRank, node.cost);
+            return ok("已学习「%s」（%s/%s 级），消耗 %s 点", new Phrase(node.name), newRank, node.maxRank, node.cost);
         }
-        return ok("已学习「%s」，消耗 %s 点", node.name, node.cost);
+        return ok("已学习「%s」，消耗 %s 点", new Phrase(node.name), node.cost);
     }
 
     /** Resets every tree for this player and refunds exactly the points recorded as spent. */
@@ -170,7 +211,7 @@ public final class TalentService {
         TalentEffects.runLearnCommands(player, node, newRank);
         world.setDirty();
         syncPlayer(player);
-        return ok("已直接授予「%s」第 %s 级（不消耗天赋点）", node.name, newRank);
+        return ok("已直接授予「%s」第 %s 级（不消耗天赋点）", new Phrase(node.name), newRank);
     }
 
     public static int addPoints(ServerPlayer player, String treeId, int delta) {

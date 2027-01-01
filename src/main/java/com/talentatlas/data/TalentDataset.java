@@ -27,7 +27,7 @@ public final class TalentDataset {
 
     public TalentNode findNodeByKey(String key) {
         if (key == null) return null;
-        int i = key.indexOf(':');
+        int i = key.lastIndexOf(':');
         if (i <= 0 || i == key.length() - 1) return null;
         return findNode(key.substring(0, i), key.substring(i + 1));
     }

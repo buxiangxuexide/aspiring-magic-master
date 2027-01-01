@@ -1,0 +1,43 @@
+{
+  "name": "Talent Atlas Demo",
+  "icon": "minecraft:enchanted_book",
+  "description": "A minimal example tree loaded from a data pack.",
+  "talents": [
+    {
+      "id": "root",
+      "name": "Spark",
+      "description": [
+        "Start here."
+      ],
+      "icon": "minecraft:blaze_powder",
+      "x": 0,
+      "y": 0,
+      "cost": 0,
+      "max_rank": 1,
+      "requires": [],
+      "effects": [
+        {
+          "type": "attribute",
+          "attribute": "minecraft:generic.max_health",
+          "amount": 2.0,
+          "per_rank": 1.0,
+          "operation": "add"
+        }
+      ]
+    },
+    {
+      "id": "flame",
+      "name": "Flame",
+      "description": [],
+      "icon": "minecraft:fire_charge",
+      "x": 0,
+      "y": -1,
+      "cost": 1,
+      "max_rank": 1,
+      "requires": [
+        "root"
+      ],
+      "effects": []
+    }
+  ]
+}

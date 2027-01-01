@@ -274,10 +274,11 @@ public final class ModNetwork {
                     sendFeedback(sender, KIND_SAVE, false, new Phrase("没有权限：只有单人房主或管理员可以保存天赋数据"));
                     return;
                 }
-                TalentDataManager.SaveResult result = TalentDataManager.saveFromEditor(msg.json);
+                TalentDataManager.SaveResult result = TalentDataManager.saveFromEditor(msg.json, sender.server);
                 if (result.ok) {
                     sendFeedback(sender, KIND_SAVE, true, result.message);
                     TalentService.onConfigReloaded(sender.server);
+                    TalentDataManager.reloadDataPacks(sender.server);
                 } else {
                     sendFeedback(sender, KIND_SAVE, false, result.message);
                 }

@@ -86,6 +86,23 @@ public final class TalentJson {
         }
         return tree;
     }
+        /** Parses one data-pack tree file. The file's resource ID (namespace:path) becomes the tree ID. */
+        public static TalentTree parseTreeFile(JsonElement el, ResourceLocation id) throws TalentFormatException {
+            TalentTree tree = parseTree(el, id.toString());
+            tree.id = id.toString();
+            return tree;
+        }
+
+        /** Serializes a tree for a data-pack file; the file path supplies the ID, so no id field is written. */
+        public static JsonObject treeFileToJson(TalentTree tree) {
+            JsonObject o = treeToJson(tree);
+            o.remove("id");
+            return o;
+        }
+
+    public static String treeFileToPrettyJson(TalentTree tree) {
+        return PRETTY.toJson(treeFileToJson(tree));
+    }
 
     private static TalentNode parseNode(JsonElement el, String where) throws TalentFormatException {
         if (el == null || !el.isJsonObject()) throw new TalentFormatException("%s 必须是对象", where);
@@ -96,14 +113,19 @@ public final class TalentJson {
         node.description = parseDescription(o.get("description"), where + ".description");
         node.effectDescription = optString(o, "effect_description", "", where + ".effect_description");
         node.icon = optString(o, "icon", "minecraft:enchanted_book", where + ".icon");
-        String shape = optString(o, "shape", "circle", where + ".shape").trim().toLowerCase(Locale.ROOT);
-        node.shape = shape.isEmpty() ? "circle" : shape;
+        // Legacy "shape" values are accepted but ignored: the framework now uses a circular texture.
+        node.shape = "circle";
+        node.texture = optString(o, "texture", "", where + ".texture").trim();
         // Positions snap to the coarse grid. Rounding here also keeps files saved by
         // earlier free-placement builds loadable instead of rejecting them.
         node.x = Math.rint(optDouble(o, "x", 0, where + ".x"));
         node.y = Math.rint(optDouble(o, "y", 0, where + ".y"));
         node.cost = optInt(o, "cost", 1, where + ".cost");
         node.maxRank = optInt(o, "max_rank", 1, where + ".max_rank");
+        node.triggerMode = TalentNode.normalizeTriggerMode(optString(o, "trigger_mode",
+                TalentNode.TRIGGER_MODE_ALL, where + ".trigger_mode"));
+        node.requireMode = TalentNode.normalizeRequireMode(optString(o, "require_mode",
+                TalentNode.REQUIRE_MODE_ALL, where + ".require_mode"));
 
         JsonElement reqEl = o.get("requires");
         if (reqEl != null) {
@@ -111,6 +133,15 @@ public final class TalentJson {
             JsonArray arr = reqEl.getAsJsonArray();
             for (int i = 0; i < arr.size(); i++) {
                 node.requires.add(parseRequirement(arr.get(i), where + ".requires[" + i + "]"));
+            }
+        }
+
+        JsonElement blockedEl = o.get("blocked_by");
+        if (blockedEl != null) {
+            if (!blockedEl.isJsonArray()) throw new TalentFormatException("%s.blocked_by 必须是数组", where);
+            JsonArray arr = blockedEl.getAsJsonArray();
+            for (int i = 0; i < arr.size(); i++) {
+                node.blockedBy.add(parseRequirement(arr.get(i), where + ".blocked_by[" + i + "]"));
             }
         }
 
@@ -167,14 +198,22 @@ public final class TalentJson {
     }
 
     /**
-     * Empty / "*" means any target. XP triggers have no target. Valid IDs are canonicalized
+     * Empty / "*" means any target. Trigger types that ignore targets (XP gain, player death
+     * and player level) are always canonicalised to "*". Valid IDs are canonicalized
      * (for example "stone" becomes "minecraft:stone"); malformed values are preserved so
      * validation can report them with a useful location.
      */
     public static String normalizeTriggerTarget(String type, String raw) {
-        if (TalentTrigger.XP_GAIN.equals(type)) return TalentTrigger.ANY;
+        if (TalentTrigger.ignoresTarget(type)) return TalentTrigger.ANY;
         String text = raw == null ? "" : raw.trim();
         if (text.isEmpty() || TalentTrigger.ANY.equals(text)) return TalentTrigger.ANY;
+        if (TalentTrigger.targetIsTag(text)) {
+            // Keep the '#' so validation / runtime can tell tag targets from plain IDs.
+            String tagId = TalentTrigger.tagId(text);
+            if (tagId == null || tagId.isEmpty()) return text;
+            ResourceLocation tagRl = ResourceLocation.tryParse(tagId);
+            return tagRl == null ? text : "#" + tagRl;
+        }
         ResourceLocation rl = ResourceLocation.tryParse(text);
         return rl == null ? text : rl.toString();
     }
@@ -374,24 +413,25 @@ public final class TalentJson {
             o.addProperty("effect_description", node.effectDescription);
         }
         o.addProperty("icon", node.icon);
-        if (node.shape != null && !node.shape.isEmpty() && !"circle".equals(node.shape)) {
-            o.addProperty("shape", node.shape);
+        if (node.texture != null && !node.texture.isBlank()) {
+            o.addProperty("texture", node.texture);
         }
         addNumber(o, "x", node.x);
         addNumber(o, "y", node.y);
         o.addProperty("cost", node.cost);
         o.addProperty("max_rank", node.maxRank);
-        JsonArray reqs = new JsonArray();
-        for (Requirement req : node.requires) {
-            if (req.rank == 1) reqs.add(new JsonPrimitive(req.id));
-            else {
-                JsonObject r = new JsonObject();
-                r.addProperty("id", req.id);
-                r.addProperty("rank", req.rank);
-                reqs.add(r);
-            }
+        String triggerMode = TalentNode.normalizeTriggerMode(node.triggerMode);
+        if (!TalentNode.TRIGGER_MODE_ALL.equals(triggerMode)) {
+            o.addProperty("trigger_mode", triggerMode);
         }
-        o.add("requires", reqs);
+        o.add("requires", requirementsToJson(node.requires));
+        String requireMode = TalentNode.normalizeRequireMode(node.requireMode);
+        if (!TalentNode.REQUIRE_MODE_ALL.equals(requireMode)) {
+            o.addProperty("require_mode", requireMode);
+        }
+        if (node.blockedBy != null && !node.blockedBy.isEmpty()) {
+            o.add("blocked_by", requirementsToJson(node.blockedBy));
+        }
         if (node.triggerRequires != null && !node.triggerRequires.isEmpty()) {
             JsonArray triggers = new JsonArray();
             for (TalentTrigger trigger : node.triggerRequires) triggers.add(triggerToJson(trigger, false));
@@ -401,6 +441,23 @@ public final class TalentJson {
         for (TalentEffect effect : node.effects) effects.add(effect.raw.deepCopy());
         o.add("effects", effects);
         return o;
+    }
+
+    /** Canonical requirement array: a plain string for rank 1, otherwise {"id","rank"}. */
+    private static JsonArray requirementsToJson(List<Requirement> requirements) {
+        JsonArray out = new JsonArray();
+        if (requirements == null) return out;
+        for (Requirement req : requirements) {
+            if (req == null) continue;
+            if (req.rank == 1) out.add(new JsonPrimitive(req.id));
+            else {
+                JsonObject r = new JsonObject();
+                r.addProperty("id", req.id);
+                r.addProperty("rank", req.rank);
+                out.add(r);
+            }
+        }
+        return out;
     }
 
     private static JsonObject triggerToJson(TalentTrigger trigger, boolean pointRules) {

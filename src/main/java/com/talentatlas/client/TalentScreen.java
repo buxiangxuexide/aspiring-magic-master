@@ -12,10 +12,12 @@ import com.talentatlas.data.TalentValidator;
 import com.talentatlas.network.ModNetwork;
 import static com.talentatlas.i18n.L10n.tr;
 
+import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.renderer.RenderType;
 import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -24,6 +26,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraftforge.registries.ForgeRegistries;
+import org.joml.Matrix4f;
 import org.lwjgl.glfw.GLFW;
 
 import java.math.BigDecimal;
@@ -359,7 +362,7 @@ public final class TalentScreen extends Screen {
             ensureSelection(false);
             nodeId = null;
             fitView();
-            setNotice(tr("作者编辑模式：右键空白画布创建天赋，右键节点管理前置，「保存」写入 config/talentatlas/talents.json"), C_ACCENT, 6000);
+            setNotice(tr("作者编辑模式：右键空白画布创建天赋，右键节点管理前置，「保存」写入存档数据包 talentatlas_editor"), C_ACCENT, 6000);
         }
         if (!TalentClientState.errors.isEmpty()) {
             setNotice(TalentClientState.errors.get(0).resolve(), C_RED, 9000);
@@ -388,9 +391,9 @@ public final class TalentScreen extends Screen {
 
     private void addNewTree(boolean announce) {
         int n = 1;
-        while (dataset.findTree("tree_" + n) != null) n++;
-        TalentTree tree = new TalentTree();
-        tree.id = "tree_" + n;
+            while (dataset.findTree("talentatlas:tree_" + n) != null) n++;
+            TalentTree tree = new TalentTree();
+            tree.id = "talentatlas:tree_" + n;
         tree.name = tr("新天赋页");
         tree.icon = "minecraft:enchanted_book";
         tree.description = "";
@@ -679,7 +682,7 @@ public final class TalentScreen extends Screen {
     private void openNodeContextMenu(String hit, float mx, float my) {
         if (!hit.startsWith("node:")) return;
         String rest = hit.substring("node:".length());
-        int sep = rest.indexOf(':');
+        int sep = rest.lastIndexOf(':');
         if (sep <= 0) return;
         String tId = rest.substring(0, sep);
         String nId = rest.substring(sep + 1);
@@ -1098,6 +1101,7 @@ public final class TalentScreen extends Screen {
             return switch (key) {
                 case "node.name" -> nvl(node.name);
                 case "node.icon" -> nvl(node.icon);
+                case "node.texture" -> nvl(node.texture);
                 case "node.cost" -> Integer.toString(node.cost);
                 case "node.maxRank" -> Integer.toString(node.maxRank);
                 case "node.x" -> numberText(node.x);
@@ -1234,6 +1238,7 @@ public final class TalentScreen extends Screen {
         switch (key) {
             case "node.name" -> node.name = text.trim();
             case "node.icon" -> node.icon = text.trim();
+            case "node.texture" -> node.texture = text.trim();
             case "node.cost" -> node.cost = parseIntIn(text, tr("消耗"), 0, 1_000_000);
             case "node.maxRank" -> node.maxRank = parseIntIn(text, tr("最大等级"), 1, 512);
             case "node.x" -> node.x = parseIntIn(text, tr("X 坐标"), -100000, 100000);
@@ -1298,7 +1303,14 @@ public final class TalentScreen extends Screen {
             case "target" -> {
                 if (!trigger.usesTarget()) return;
                 String normalized = TalentJson.normalizeTriggerTarget(trigger.type, text);
-                if (!TalentTrigger.ANY.equals(normalized) && ResourceLocation.tryParse(normalized) == null) {
+                if (TalentTrigger.targetIsTag(normalized)) {
+                    if (!TalentTrigger.supportsTagTarget(trigger.type)) {
+                        throw new IllegalArgumentException(tr("该触发器类型不支持 #标签目标"));
+                    }
+                    if (!TalentTrigger.isValidTagTarget(normalized)) {
+                        throw new IllegalArgumentException(tr("标签目标必须是合法的标签 ID，例如 #minecraft:logs"));
+                    }
+                } else if (!TalentTrigger.ANY.equals(normalized) && ResourceLocation.tryParse(normalized) == null) {
                     throw new IllegalArgumentException(tr("目标必须是合法的资源 ID，或留空表示任意"));
                 }
                 trigger.target = normalized;
@@ -1310,7 +1322,7 @@ public final class TalentScreen extends Screen {
                     }
                     trigger.count = 1;
                 } else {
-                    trigger.count = parseIntIn(text, trigger.isXp() ? tr("所需经验") : tr("所需次数"), 1, 1_000_000);
+                    trigger.count = parseIntIn(text, triggerCountLabel(trigger), 1, 1_000_000);
                 }
             }
             case "points" -> {
@@ -1497,7 +1509,29 @@ public final class TalentScreen extends Screen {
             if (editMode && curNode() != null) openTriggerEditor("node");
             return;
         }
+        if (id.equals("toggle_require_mode")) {
+            if (!editMode) return;
+            TalentNode node = curNode();
+            if (node == null) return;
+            boolean any = !node.requireModeIsAny();
+            node.requireMode = any ? TalentNode.REQUIRE_MODE_ANY : TalentNode.REQUIRE_MODE_ALL;
+            dirty = true;
+            setNotice(any ? tr("普通前置组合已切换为「任意一个」。") : tr("普通前置组合已切换为「全部满足」。"),
+                    C_GREEN, 2600);
+            return;
+        }
         if (id.equals("trig:bg") || id.equals("trigtype:bg")) {
+            return;
+        }
+        if (id.equals("trig:mode")) {
+            if (!"node".equals(triggerEditorMode)) return;
+            TalentNode node = curNode();
+            if (node == null) return;
+            boolean any = !node.triggerModeIsAny();
+            node.triggerMode = any ? TalentNode.TRIGGER_MODE_ANY : TalentNode.TRIGGER_MODE_ALL;
+            dirty = true;
+            setNotice(any ? tr("触发前置组合已切换为「任意一个」。") : tr("触发前置组合已切换为「全部满足」。"),
+                    C_GREEN, 2600);
             return;
         }
         if (id.equals("trig:add")) {
@@ -1675,11 +1709,18 @@ public final class TalentScreen extends Screen {
     private String nodeName(String id) {
         TalentTree tree = curTree();
         TalentNode node = tree == null ? null : tree.findNode(id);
-        return node == null ? id : (node.name == null || node.name.isBlank() ? node.id : node.name);
+        if (node == null) return id;
+        return loc(node.name == null || node.name.isBlank() ? node.id : node.name);
+    }
+
+    /** Resolves data-pack text through the client language; unknown keys fall back to the literal string. */
+    private static String loc(String text) {
+        if (text == null || text.isEmpty()) return "";
+        return Language.getInstance().getOrDefault(text, text);
     }
 
     private void handleNodeClick(String rest, float mx, float my) {
-        int sep = rest.indexOf(':');
+        int sep = rest.lastIndexOf(':');
         if (sep <= 0) return;
         String tId = rest.substring(0, sep);
         String nId = rest.substring(sep + 1);
@@ -1799,6 +1840,7 @@ public final class TalentScreen extends Screen {
         tree.talents.removeIf(n -> n.id.equals(removedId));
         for (TalentNode other : tree.talents) {
             other.requires.removeIf(req -> req.id.equals(removedId));
+            if (other.blockedBy != null) other.blockedBy.removeIf(req -> req.id.equals(removedId));
         }
         nodeId = null;
         deleteArmedFor = null;
@@ -1849,7 +1891,7 @@ public final class TalentScreen extends Screen {
         }
         savePending = true;
         ModNetwork.sendToServer(new ModNetwork.SavePayload(TalentJson.toJson(dataset)));
-        setNotice(tr("正在保存到 config/talentatlas/talents.json …"), C_ACCENT, 8000);
+        setNotice(tr("正在保存到存档数据包 talentatlas_editor …"), C_ACCENT, 8000);
     }
 
     // ===========================================================================================
@@ -1858,6 +1900,11 @@ public final class TalentScreen extends Screen {
 
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+        // Draw in strict painter's order: later modal panels must cover text drawn underneath them.
+        drawScreen(g, mouseX, mouseY, partialTick);
+    }
+
+    private void drawScreen(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         hits.clear();
         fastRendering = panning || draggingNode;
         // A flat black backdrop avoids visible flicker between idle and fast-drag frames.
@@ -2013,7 +2060,8 @@ public final class TalentScreen extends Screen {
         else if (jsonEditorOpen) drawJsonEditor(g, mx, my);
         else if (effectChooserOpen) drawEffectChooser(g, mx, my);
         else if (triggerTypeChooserOpen) {
-            drawTriggerEditor(g, mx, my);
+            // The type chooser is a separate overlay; do not draw the underlying editor
+            // (especially its empty-state text) where it would overlap the chooser.
             drawTriggerTypeChooser(g, mx, my);
         } else if (triggerEditorMode != null) {
             drawTriggerEditor(g, mx, my);
@@ -2233,6 +2281,18 @@ public final class TalentScreen extends Screen {
             case TalentTrigger.ITEM_USE -> tr("使用物品");
             case TalentTrigger.ENTITY_KILL -> tr("击杀实体");
             case TalentTrigger.XP_GAIN -> tr("获得经验");
+            case TalentTrigger.ITEM_PICKUP -> tr("拾取物品");
+            case TalentTrigger.ITEM_CRAFTED -> tr("合成物品");
+            case TalentTrigger.ITEM_SMELTED -> tr("烧炼物品");
+            case TalentTrigger.BLOCK_INTERACT -> tr("交互方块");
+            case TalentTrigger.ENTITY_INTERACT -> tr("交互实体");
+            case TalentTrigger.DIMENSION_ENTER -> tr("切换维度");
+            case TalentTrigger.ITEM_EQUIP -> tr("装备物品");
+            case TalentTrigger.PLAYER_DEATH -> tr("玩家死亡");
+            case TalentTrigger.ENTITY_HIT -> tr("命中实体");
+            case TalentTrigger.DAMAGE_TAKEN -> tr("受到伤害");
+            case TalentTrigger.PLAYER_LEVEL -> tr("达到等级");
+            case TalentTrigger.BIOME_VISIT -> tr("进入群系");
             default -> type == null ? "?" : type;
         };
     }
@@ -2245,6 +2305,18 @@ public final class TalentScreen extends Screen {
             case TalentTrigger.ITEM_USE -> C_ACCENT;
             case TalentTrigger.ENTITY_KILL -> C_RED;
             case TalentTrigger.XP_GAIN -> C_GREEN;
+            case TalentTrigger.ITEM_PICKUP -> C_CYAN;
+            case TalentTrigger.ITEM_CRAFTED -> C_GOLD;
+            case TalentTrigger.ITEM_SMELTED -> 0xFFFFA58F;
+            case TalentTrigger.BLOCK_INTERACT -> C_ACCENT;
+            case TalentTrigger.ENTITY_INTERACT -> C_RED;
+            case TalentTrigger.DIMENSION_ENTER -> C_CYAN;
+            case TalentTrigger.ITEM_EQUIP -> C_GREEN;
+            case TalentTrigger.PLAYER_DEATH -> C_RED;
+            case TalentTrigger.ENTITY_HIT -> C_RED;
+            case TalentTrigger.DAMAGE_TAKEN -> 0xFFFFA58F;
+            case TalentTrigger.PLAYER_LEVEL -> C_GREEN;
+            case TalentTrigger.BIOME_VISIT -> C_CYAN;
             default -> C_DIM;
         };
     }
@@ -2254,9 +2326,15 @@ public final class TalentScreen extends Screen {
         if (!trigger.targetIsAny()) return trigger.normalizedTarget();
         return switch (trigger.type == null ? "" : trigger.type) {
             case TalentTrigger.ADVANCEMENT -> tr("任意成就");
-            case TalentTrigger.BLOCK_PLACE, TalentTrigger.BLOCK_BREAK -> tr("任意方块");
-            case TalentTrigger.ITEM_USE -> tr("任意物品");
-            case TalentTrigger.ENTITY_KILL -> tr("任意实体");
+            case TalentTrigger.BLOCK_PLACE, TalentTrigger.BLOCK_BREAK,
+                    TalentTrigger.BLOCK_INTERACT -> tr("任意方块");
+            case TalentTrigger.ITEM_USE, TalentTrigger.ITEM_PICKUP, TalentTrigger.ITEM_CRAFTED,
+                    TalentTrigger.ITEM_SMELTED, TalentTrigger.ITEM_EQUIP -> tr("任意物品");
+            case TalentTrigger.ENTITY_KILL, TalentTrigger.ENTITY_INTERACT,
+                    TalentTrigger.ENTITY_HIT -> tr("任意实体");
+            case TalentTrigger.DIMENSION_ENTER -> tr("任意维度");
+            case TalentTrigger.DAMAGE_TAKEN -> tr("任意伤害");
+            case TalentTrigger.BIOME_VISIT -> tr("任意群系");
             default -> tr("任意");
         };
     }
@@ -2265,9 +2343,19 @@ public final class TalentScreen extends Screen {
         return switch (type == null ? "" : type) {
             case TalentTrigger.ADVANCEMENT -> tr("留空 = 任意成就，例如 minecraft:story/root");
             case TalentTrigger.BLOCK_PLACE, TalentTrigger.BLOCK_BREAK ->
-                    tr("留空 = 任意方块，例如 minecraft:stone");
-            case TalentTrigger.ITEM_USE -> tr("留空 = 任意物品，例如 minecraft:apple");
-            case TalentTrigger.ENTITY_KILL -> tr("留空 = 任意实体，例如 minecraft:zombie");
+                    tr("留空 = 任意方块，例如 minecraft:stone，或标签 #minecraft:logs");
+            case TalentTrigger.ITEM_USE -> tr("留空 = 任意物品，例如 minecraft:apple，或标签 #minecraft:logs");
+            case TalentTrigger.ENTITY_KILL -> tr("留空 = 任意实体，例如 minecraft:zombie，或标签 #minecraft:skeletons");
+            case TalentTrigger.ITEM_PICKUP -> tr("留空 = 任意物品，例如 minecraft:diamond，或标签 #minecraft:logs");
+            case TalentTrigger.ITEM_CRAFTED -> tr("留空 = 任意物品，例如 minecraft:crafting_table，或标签 #minecraft:logs");
+            case TalentTrigger.ITEM_SMELTED -> tr("留空 = 任意物品，例如 minecraft:iron_ingot，或标签 #minecraft:logs");
+            case TalentTrigger.BLOCK_INTERACT -> tr("留空 = 任意方块，例如 minecraft:chest，或标签 #minecraft:logs");
+            case TalentTrigger.ENTITY_INTERACT -> tr("留空 = 任意实体，例如 minecraft:villager，或标签 #minecraft:skeletons");
+            case TalentTrigger.DIMENSION_ENTER -> tr("留空 = 任意维度，例如 minecraft:the_nether");
+            case TalentTrigger.ITEM_EQUIP -> tr("留空 = 任意物品，例如 minecraft:diamond_helmet，或标签 #minecraft:logs");
+            case TalentTrigger.ENTITY_HIT -> tr("留空 = 任意实体，例如 minecraft:zombie，或标签 #minecraft:skeletons");
+            case TalentTrigger.DAMAGE_TAKEN -> tr("留空 = 任意伤害类型，例如 minecraft:lava 或 minecraft:fall");
+            case TalentTrigger.BIOME_VISIT -> tr("留空 = 任意群系，例如 minecraft:plains，或标签 #minecraft:is_forest");
             default -> "";
         };
     }
@@ -2275,6 +2363,11 @@ public final class TalentScreen extends Screen {
     private String triggerSummary(TalentTrigger trigger) {
         if (trigger == null) return "?";
         if (trigger.isXp()) return tr("获得经验 × %s", Math.max(1, trigger.count));
+        if (trigger.isPlayerDeath()) return tr("死亡 × %s", Math.max(1, trigger.count));
+        if (trigger.isPlayerLevel()) return tr("达到 %s 级", Math.max(1, trigger.count));
+        if (TalentTrigger.BIOME_VISIT.equals(trigger.type)) {
+            return tr("进入群系：%s × %s", triggerTargetLabel(trigger), Math.max(1, trigger.count));
+        }
         String text = triggerTypeLabel(trigger.type) + "：" + triggerTargetLabel(trigger);
         if (!trigger.isAdvancement()) text += " × " + Math.max(1, trigger.count);
         return text;
@@ -2282,6 +2375,8 @@ public final class TalentScreen extends Screen {
 
     private void drawTriggerEditor(GuiGraphics g, float mx, float my) {
         boolean pointRules = "points".equals(triggerEditorMode);
+        TalentNode node = pointRules ? null : curNode();
+        boolean anyTriggers = node != null && node.triggerModeIsAny();
         int x = TRIG_X, y = TRIG_Y, w = TRIG_W, h = TRIG_H;
         box(g, x, y, w, h, 10, 0xFF14101F, 0xFF6C56B8);
         hits.put("trig:bg", new Hit(x, y, w, h));
@@ -2290,15 +2385,20 @@ public final class TalentScreen extends Screen {
         String subject = "";
         if (pointRules) {
             TalentTree tree = curTree();
-            if (tree != null) subject = tree.name == null || tree.name.isBlank() ? tree.id : tree.name;
-        } else {
-            TalentNode node = curNode();
-            if (node != null) subject = node.name == null || node.name.isBlank() ? node.id : node.name;
+            if (tree != null) subject = loc(tree.name == null || tree.name.isBlank() ? tree.id : tree.name);
+        } else if (node != null) {
+            subject = loc(node.name == null || node.name.isBlank() ? node.id : node.name);
         }
         String subtitle = pointRules
                 ? tr("为天赋页「%s」配置专属点数来源；每条规则每累计指定次数/经验，就给本页奖励点数。", subject)
-                : tr("为天赋「%s」添加额外的触发前置；所有天赋前置和触发前置都满足后才能学习。", subject);
-        g.drawString(font, trimToWidth(subtitle, w - 204), x + 16, y + 25, C_DIM, false);
+                : anyTriggers
+                ? tr("为天赋「%s」添加额外的触发前置；触发前置满足任意一个即可，普通前置仍须满足自身的组合要求。", subject)
+                : tr("为天赋「%s」添加额外的触发前置；普通前置按自身组合满足，且所有触发前置满足后才能学习。", subject);
+        g.drawString(font, trimToWidth(subtitle, pointRules ? w - 204 : w - 374), x + 16, y + 25, C_DIM, false);
+        if (!pointRules && node != null) {
+            actionButton(g, mx, my, "trig:mode", x + w - 354, y + 7, 164, 22,
+                    anyTriggers ? tr("触发前置：任意一个") : tr("触发前置：全部满足"), STYLE_GHOST, true);
+        }
         actionButton(g, mx, my, "trig:json", x + w - 184, y + 7, 84, 22,
                 pointRules ? tr("规则 JSON") : tr("触发 JSON"), STYLE_GHOST, true);
         actionButton(g, mx, my, "trig:close", x + w - 30, y + 6, 20, 20, "×", STYLE_GHOST, true);
@@ -2393,7 +2493,7 @@ public final class TalentScreen extends Screen {
             fx += tw + gap;
         }
         if (countW > 0) {
-            drawLabel(g, trigger.isXp() ? tr("所需经验") : tr("所需次数"), fx, y + 22);
+            drawLabel(g, triggerCountLabel(trigger), fx, y + 22);
             drawField(g, mx, my, "trig." + index + ".count", fx, y + 32, countW, 18);
             fx += countW + gap;
         }
@@ -2404,8 +2504,19 @@ public final class TalentScreen extends Screen {
         }
     }
 
+    private String triggerCountLabel(TalentTrigger trigger) {
+        if (trigger.isXp()) return tr("所需经验");
+        if (trigger.isPlayerLevel()) return tr("目标等级");
+        return tr("所需次数");
+    }
+
     private void drawTriggerTypeChooser(GuiGraphics g, float mx, float my) {
-        int w = 600, h = 174;
+        int w = 600;
+        int cols = 4;
+        int bh = 42;
+        int rows = Math.max(1, (TalentTrigger.TYPES.size() + cols - 1) / cols);
+        // Grow with the number of types so every type stays visible inside the 960x540 canvas.
+        int h = 52 + rows * (bh + 8) - 8 + 14;
         int x = (VW - w) / 2, y = (VH - h) / 2;
         g.fill(0, 0, VW, VH, 0x80000000);
         box(g, x, y, w, h, 10, 0xFF14101F, 0xFF6C56B8);
@@ -2413,15 +2524,13 @@ public final class TalentScreen extends Screen {
         g.drawCenteredString(font, tr("选择触发器类型"), x + w / 2, y + 12, C_GOLD);
         g.drawCenteredString(font, tr("添加后可在卡片里填写目标、次数与点数。"), x + w / 2, y + 28, C_DIM);
         actionButton(g, mx, my, "trigtypeclose", x + w - 30, y + 8, 20, 18, "×", STYLE_GHOST, true);
-        int cols = 4;
         int bw = (w - 28 - (cols - 1) * 8) / cols;
-        int bh = 42;
         for (int i = 0; i < TalentTrigger.TYPES.size(); i++) {
             String type = TalentTrigger.TYPES.get(i);
             int bx = x + 14 + (i % cols) * (bw + 8);
             int by = y + 52 + (i / cols) * (bh + 8);
             actionButton(g, mx, my, "trigtype:" + type, bx, by, bw, bh, triggerTypeLabel(type),
-                    (i & 1) == 0 ? STYLE_PRIMARY : STYLE_GHOST, true);
+                    STYLE_GHOST, true);
         }
     }
 
@@ -2879,7 +2988,7 @@ public final class TalentScreen extends Screen {
                     selected ? C_ACCENT : hover ? 0xFF5A4B83 : 0x00000000);
             if (selected) g.fill(cx + 2, cardY + 8, cx + 4, cardY + cardH - 8, C_GOLD);
             drawItemIcon(g, tree.icon, cx + 18, cardY + 22, 16);
-            String label = trimToWidth(tree.name == null || tree.name.isBlank() ? tree.id : tree.name,
+            String label = trimToWidth(loc(tree.name == null || tree.name.isBlank() ? tree.id : tree.name),
                     PAGE_CARD_W - 40);
             g.drawString(font, label, cx + 32, cardY + 8, selected ? C_TEXT : 0xFFD8D0EC, false);
             String prog = trimToWidth(tr("%s / %s 已学", ownedCount(tree), tree.talents.size()), PAGE_CARD_W - 38);
@@ -3045,20 +3154,15 @@ public final class TalentScreen extends Screen {
 
     private void drawThickSegment(GuiGraphics g, float x0, float y0, float x1, float y1, int thickness, int color) {
         if ((color >>> 24) == 0) return;
-        // Draw at a finer sub-pixel grid so diagonal straight links do not look jagged.
-        // While dragging, 1x keeps the canvas responsive.
-        final int aa = fastRendering ? 1 : 2;
+        float dx = x1 - x0;
+        float dy = y1 - y0;
+        float length = (float) Math.sqrt(dx * dx + dy * dy);
+        if (length < 0.001f) return;
+        int t = Math.max(1, thickness);
         g.pose().pushPose();
-        g.pose().scale(1f / aa, 1f / aa, 1f);
-        int steps = (int) Math.max(1, Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) * aa));
-        int thick = Math.max(1, thickness * aa);
-        int half = thick / 2;
-        for (int i = 0; i <= steps; i++) {
-            float progress = i / (float) steps;
-            int x = Math.round((x0 + (x1 - x0) * progress) * aa);
-            int y = Math.round((y0 + (y1 - y0) * progress) * aa);
-            g.fill(x - half, y - half, x - half + thick, y - half + thick, color);
-        }
+        g.pose().translate(x0, y0, 0f);
+        g.pose().mulPose(com.mojang.math.Axis.ZP.rotation((float) Math.atan2(dy, dx)));
+        g.fill(0, -(t / 2), Math.max(1, Math.round(length)), t - (t / 2), color);
         g.pose().popPose();
     }
 
@@ -3071,14 +3175,42 @@ public final class TalentScreen extends Screen {
     }
 
     private boolean prerequisitesMetState(TalentTree tree, TalentNode node) {
-        for (Requirement req : node.requires) {
-            TalentNode target = tree.findNode(req.id);
-            if (target == null) return false;
-            if (TalentClientState.rank(tree.id, target.id) < req.rank) return false;
+        if (node.requires != null && !node.requires.isEmpty()) {
+            if (node.requireModeIsAny()) {
+                boolean anyMet = false;
+                for (Requirement req : node.requires) {
+                    if (requirementMetState(tree, req)) {
+                        anyMet = true;
+                        break;
+                    }
+                }
+                if (!anyMet) return false;
+            } else {
+                for (Requirement req : node.requires) {
+                    if (!requirementMetState(tree, req)) return false;
+                }
+            }
         }
+        if (blockingRequirementMetState(tree, node)) return false;
         if (node.triggerRequires != null && !node.triggerRequires.isEmpty()
                 && !TalentClientState.triggerPrereqsMet(tree.id, node.id)) return false;
         return true;
+    }
+
+    private boolean requirementMetState(TalentTree tree, Requirement req) {
+        if (req == null) return false;
+        TalentNode target = tree.findNode(req.id);
+        if (target == null) return false;
+        return TalentClientState.rank(tree.id, target.id) >= req.rank;
+    }
+
+    /** True when at least one blocked_by entry is already satisfied and therefore locks the node. */
+    private boolean blockingRequirementMetState(TalentTree tree, TalentNode node) {
+        if (node.blockedBy == null || node.blockedBy.isEmpty()) return false;
+        for (Requirement req : node.blockedBy) {
+            if (requirementMetState(tree, req)) return true;
+        }
+        return false;
     }
 
     private void drawNodes(GuiGraphics g, TalentTree tree, float mx, float my) {
@@ -3111,8 +3243,12 @@ public final class TalentScreen extends Screen {
         else if (!prereq) theme = 0xFF4C4667;
         else if (canLearn) theme = C_CYAN;
         else theme = 0xFF9D89D9;
-        int body = owned ? 0xFF241B30 : 0xFF151126;
-        String shape = normalizeShape(node.shape);
+        ResourceLocation nodeTexture = node.texture != null && !node.texture.isBlank()
+                ? ResourceLocation.tryParse(node.texture.trim()) : null;
+        if (nodeTexture == null) {
+            nodeTexture = owned ? NODE_TEX_OWNED
+                    : (!prereq ? NODE_TEX_LOCKED : (canLearn ? NODE_TEX_LEARNABLE : NODE_TEX_AVAILABLE));
+        }
 
         boolean hovered = in(mx, my, cx - r - 5, cy - r - 5, (r + 5) * 2, (r + 5) * 2)
                 && mx >= viewX() && mx <= viewX() + viewW() && my >= VIEW_Y && my <= VIEW_Y + VIEW_H;
@@ -3122,20 +3258,20 @@ public final class TalentScreen extends Screen {
         g.pose().scale(zoom, zoom, 1f);
 
         if (!fastRendering && (owned || canLearn || selected || linkSource)) {
-            fillShape(g, shape, 0, 0, NODE_R + 12, withAlpha(theme, 0x1C));
-            fillShape(g, shape, 0, 0, NODE_R + 7, withAlpha(theme, 0x28));
+            fillCircle(g, 0, 0, NODE_R + 7, withAlpha(theme, 0x1C));
+            fillCircle(g, 0, 0, NODE_R + 3, withAlpha(theme, 0x28));
         }
-        if (selected) fillShape(g, shape, 0, 0, NODE_R + 5, 0xFFFFFFFF);
-        else if (linkSource) fillShape(g, shape, 0, 0, NODE_R + 5, C_GOLD);
-        else if (isPrereqOfSource) fillShape(g, shape, 0, 0, NODE_R + 4, C_CYAN);
-        else if (hovered) fillShape(g, shape, 0, 0, NODE_R + 4, 0x88FFFFFF);
-
-        fillShape(g, shape, 0, 0, NODE_R, theme);
-        fillShape(g, shape, 0, 0, NODE_R - 2, body);
+        if (selected) fillCircle(g, 0, 0, NODE_R + 4, 0xFFFFFFFF);
+        else if (linkSource) fillCircle(g, 0, 0, NODE_R + 4, C_GOLD);
+        else if (isPrereqOfSource) fillCircle(g, 0, 0, NODE_R + 3, C_CYAN);
+        else if (hovered) fillCircle(g, 0, 0, NODE_R + 3, 0x88FFFFFF);
+        if (nodeTexture != null) {
+            g.blit(nodeTexture, -32, -32, 0f, 0f, 64, 64, 64, 64);
+        }
 
         ItemStack stack = iconStack(node.icon);
         if (!stack.isEmpty()) {
-            float iconSize = iconSizeForShape(shape);
+            float iconSize = 23.5f;
             g.pose().pushPose();
             g.pose().translate(-iconSize / 2f, -iconSize / 2f, 0f);
             g.pose().scale(iconSize / 16f, iconSize / 16f, 1f);
@@ -3145,9 +3281,6 @@ public final class TalentScreen extends Screen {
             String q = "?";
             g.drawString(font, q, -font.width(q) / 2, -4, C_MUTED, false);
         }
-
-        if (!prereq && !owned) fillShape(g, shape, 0, 0, NODE_R - 3, 0x9E0C0915);
-        if (hovered) fillShape(g, shape, 0, 0, NODE_R - 2, 0x10FFFFFF);
 
         if (node.maxRank > 1) {
             String rt = rank + "/" + node.maxRank;
@@ -3168,7 +3301,7 @@ public final class TalentScreen extends Screen {
 
         // Node name label below the circle when selected, hovered, or zoomed in enough.
         if (selected || hovered || zoom >= 0.85f) {
-            String label = trimToWidth(node.name == null || node.name.isBlank() ? node.id : node.name, 122);
+            String label = trimToWidth(loc(node.name == null || node.name.isBlank() ? node.id : node.name), 122);
             int tw = font.width(label);
             int ty = Math.round(cy + r + 6);
             g.drawString(font, label, Math.round(cx - tw / 2f), ty,
@@ -3293,7 +3426,7 @@ public final class TalentScreen extends Screen {
             if (learned == 0) continue;
             if (!firstSection) cy += 6;
             drawItemIcon(g, tree.icon, x + 24, cy + 10, 14);
-            String tname = tree.name == null || tree.name.isBlank() ? tree.id : tree.name;
+            String tname = loc(tree.name == null || tree.name.isBlank() ? tree.id : tree.name);
             g.drawString(font, trimToWidth(tname, w - 180), x + 38, cy + 6, C_ACCENT, true);
             String count = tr("%s / %s 已学", learned, tree.talents.size());
             g.drawString(font, count, x + w - 24 - font.width(count), cy + 6, C_DIM, false);
@@ -3302,7 +3435,7 @@ public final class TalentScreen extends Screen {
                 int r = TalentClientState.rank(tree.id, node.id);
                 if (r <= 0) continue;
                 drawItemIcon(g, node.icon, x + 30, cy + 10, 12);
-                String name = node.name == null || node.name.isBlank() ? node.id : node.name;
+                String name = loc(node.name == null || node.name.isBlank() ? node.id : node.name);
                 g.drawString(font, trimToWidth(name, w - 138), x + 44, cy + 6, C_TEXT, false);
                 String rankText = r + " / " + Math.max(1, node.maxRank);
                 g.drawString(font, rankText, x + w - 24 - font.width(rankText), cy + 6, C_GOLD, false);
@@ -3378,6 +3511,7 @@ public final class TalentScreen extends Screen {
         int bottom = detailContentBottom();
 
         boolean needs = prerequisitesMetState(tree, node);
+        boolean blockedNow = blockingRequirementMetState(tree, node);
         int rank = TalentClientState.rank(tree.id, node.id);
         int maxRank = Math.max(1, node.maxRank);
         boolean maxed = rank >= maxRank;
@@ -3392,7 +3526,7 @@ public final class TalentScreen extends Screen {
 
         int nameX = frameX + 56;
         int nameW = leftW - 56;
-        String name = node.name == null || node.name.isBlank() ? node.id : node.name;
+        String name = loc(node.name == null || node.name.isBlank() ? node.id : node.name);
         List<String> nameLines = wrapLines(name, nameW);
         int ny = frameY + 1;
         int nameShown = Math.min(2, nameLines.size());
@@ -3411,8 +3545,8 @@ public final class TalentScreen extends Screen {
             state = tr("已习得 · %s/%s 级", rank, maxRank);
             stateColor = C_GOLD;
         } else if (!needs) {
-            state = tr("未解锁 · 前置未满足");
-            stateColor = 0xFFA99BC4;
+            state = blockedNow ? tr("未解锁 · 已被封锁") : tr("未解锁 · 前置未满足");
+            stateColor = blockedNow ? 0xFFE0A0AC : 0xFFA99BC4;
         } else if (!affordable) {
             state = tr("可学习 · 天赋点不足");
             stateColor = C_ACCENT;
@@ -3433,7 +3567,7 @@ public final class TalentScreen extends Screen {
         }
         lines.add(new DLine(effectHeading, C_ACCENT, 0, 0));
         if (node.effectDescription != null && !node.effectDescription.isBlank()) {
-            addWrapped(lines, node.effectDescription, midW, 0xFFE3DBF7, 0, 0);
+            addWrapped(lines, loc(node.effectDescription), midW, 0xFFE3DBF7, 0, 0);
         } else if (node.effects.isEmpty()) {
             lines.add(new DLine(tr("无效果（仅作节点 / 前置）"), C_DIM, 0, 0));
         } else {
@@ -3447,7 +3581,7 @@ public final class TalentScreen extends Screen {
         if (node.description != null && !node.description.isEmpty()) {
             lines.add(new DLine(tr("作者描述"), C_ACCENT, 0, 6));
             List<String> desc = new ArrayList<>();
-            for (String para : node.description) desc.addAll(wrapLines(para, midW));
+            for (String para : node.description) desc.addAll(wrapLines(loc(para), midW));
             for (String line : desc) lines.add(new DLine(line, 0xFFE3DBF7, 0, 0));
         }
 
@@ -3484,31 +3618,57 @@ public final class TalentScreen extends Screen {
         int rightX = DETAIL_X + 612;
         int rightW = DETAIL_X + DETAIL_W - 12 - rightX;
         List<DLine> pre = new ArrayList<>();
-        pre.add(new DLine(tr("前置条件"), C_ACCENT, 0, 0));
-        if (node.requires.isEmpty() && node.triggerRequires.isEmpty()) {
-            pre.add(new DLine(tr("无（起点天赋）"), C_DIM, 0, 0));
-        } else if (!node.requires.isEmpty()) {
-            for (Requirement req : node.requires) {
-                TalentNode target = tree.findNode(req.id);
-                if (target == null) {
-                    pre.add(new DLine(trimToWidth(tr("缺失的前置：%s", req.id), rightW), C_RED, C_RED, 0));
-                    continue;
-                }
-                int tr = TalentClientState.rank(tree.id, target.id);
-                boolean ok = tr >= req.rank;
-                String tname = target.name == null || target.name.isBlank() ? target.id : target.name;
-                String suffix = req.rank > 1 ? tr(" · 需 %s 级", req.rank) : "";
-                pre.add(new DLine(trimToWidth(tname + suffix + "  (" + tr + "/" + req.rank + ")", rightW - 10),
-                        ok ? C_TEXT : 0xFFDAB6BE, ok ? C_GREEN : C_RED, 0));
-            }
+        boolean hasRequires = node.requires != null && !node.requires.isEmpty();
+        boolean hasTriggers = node.triggerRequires != null && !node.triggerRequires.isEmpty();
+        boolean hasBlocked = node.blockedBy != null && !node.blockedBy.isEmpty();
+        String preHeading = tr("普通前置条件");
+        if (hasRequires) {
+            preHeading += " · " + (node.requireModeIsAny() ? tr("任意满足一个") : tr("全部满足"));
         }
-        if (!node.triggerRequires.isEmpty()) {
-            boolean triggersOk = TalentClientState.triggerPrereqsMet(tree.id, node.id);
-            pre.add(new DLine(tr("触发器前置") + " · " + (triggersOk ? tr("已满足") : tr("未满足")),
-                    triggersOk ? C_GREEN : C_RED, 0, 4));
-            for (TalentTrigger trigger : node.triggerRequires) {
-                pre.add(new DLine(trimToWidth(triggerSummary(trigger), rightW - 10),
-                        triggersOk ? 0xFFDCD3F1 : 0xFFDAB6BE, 0, 0));
+        pre.add(new DLine(preHeading, C_ACCENT, 0, 0));
+        if (!hasRequires && !hasTriggers && !hasBlocked) {
+            pre.add(new DLine(tr("无（起点天赋）"), C_DIM, 0, 0));
+        } else {
+            if (hasRequires) {
+                for (Requirement req : node.requires) {
+                    TalentNode target = tree.findNode(req.id);
+                    if (target == null) {
+                        pre.add(new DLine(trimToWidth(tr("缺失的前置：%s", req.id), rightW), C_RED, C_RED, 0));
+                        continue;
+                    }
+                    int tr = TalentClientState.rank(tree.id, target.id);
+                    boolean ok = tr >= req.rank;
+                    String tname = loc(target.name == null || target.name.isBlank() ? target.id : target.name);
+                    String suffix = req.rank > 1 ? tr(" · 需 %s 级", req.rank) : "";
+                    pre.add(new DLine(trimToWidth(tname + suffix + "  (" + tr + "/" + req.rank + ")", rightW - 10),
+                            ok ? C_TEXT : 0xFFDAB6BE, ok ? C_GREEN : C_RED, 0));
+                }
+            }
+            if (hasTriggers) {
+                boolean triggersOk = TalentClientState.triggerPrereqsMet(tree.id, node.id);
+                pre.add(new DLine(tr("触发器前置") + " · " + (triggersOk ? tr("已满足") : tr("未满足")),
+                        triggersOk ? C_GREEN : C_RED, 0, hasRequires ? 4 : 0));
+                for (TalentTrigger trigger : node.triggerRequires) {
+                    pre.add(new DLine(trimToWidth(triggerSummary(trigger), rightW - 10),
+                            triggersOk ? 0xFFDCD3F1 : 0xFFDAB6BE, 0, 0));
+                }
+            }
+            if (hasBlocked) {
+                pre.add(new DLine(tr("封锁前置") + " · " + (blockedNow ? tr("已触发封锁") : tr("未触发封锁")),
+                        blockedNow ? C_RED : C_ACCENT, 0, (hasRequires || hasTriggers) ? 4 : 0));
+                for (Requirement req : node.blockedBy) {
+                    TalentNode target = tree.findNode(req.id);
+                    if (target == null) {
+                        pre.add(new DLine(trimToWidth(tr("缺失的封锁前置：%s", req.id), rightW), C_RED, C_RED, 0));
+                        continue;
+                    }
+                    int tr = TalentClientState.rank(tree.id, target.id);
+                    boolean triggered = tr >= req.rank;
+                    String tname = loc(target.name == null || target.name.isBlank() ? target.id : target.name);
+                    String suffix = req.rank > 1 ? tr(" · 需 %s 级", req.rank) : "";
+                    pre.add(new DLine(trimToWidth(tname + suffix + "  (" + tr + "/" + req.rank + ")", rightW - 10),
+                            triggered ? 0xFFFFB6C1 : 0xFFB9B0D0, triggered ? C_RED : 0xFF6E6888, 0));
+                }
             }
         }
         renderLines(g, pre, rightX, top, rightX + rightW, bottom);
@@ -3537,7 +3697,7 @@ public final class TalentScreen extends Screen {
         if (tree == null && dataset.trees.isEmpty()) {
             g.drawString(font, tr("天赋树框架已就绪"), x, top, C_TEXT, true);
             List<DLine> lines = new ArrayList<>();
-            addWrapped(lines, tr("这里还没有任何天赋内容。整合包作者可以点击「作者编辑」，用可视化面板创建天赋页与节点，并把数据保存到 config/talentatlas/talents.json。"),
+            addWrapped(lines, tr("这里还没有任何天赋内容。整合包作者可以点击「作者编辑」，用可视化面板创建天赋页与节点，并把数据保存到数据包（目录 talentatlas_editor）。"),
                     620, C_MUTED, 0, 0);
             lines.add(new DLine("", C_TEXT, 0, 4));
             lines.add(new DLine(tr("玩家提示"), C_ACCENT, 0, 0));
@@ -3554,7 +3714,7 @@ public final class TalentScreen extends Screen {
         int frameY = top + 2;
         box(g, x, frameY, 44, 44, 8, 0xFF0E0B18, C_ACCENT_DEEP);
         drawItemIcon(g, tree.icon, x + 22, frameY + 22, 26);
-        String tname = tree.name == null || tree.name.isBlank() ? tree.id : tree.name;
+        String tname = loc(tree.name == null || tree.name.isBlank() ? tree.id : tree.name);
         List<String> nl = wrapLines(tname, leftW - 54);
         int ty = frameY + 2;
         for (int i = 0; i < Math.min(2, nl.size()); i++) {
@@ -3573,7 +3733,7 @@ public final class TalentScreen extends Screen {
         int rightW = DETAIL_X + DETAIL_W - 12 - rightX;
         List<DLine> lines = new ArrayList<>();
         if (tree.description != null && !tree.description.isBlank()) {
-            addWrapped(lines, tree.description, rightW, 0xFFDCD3F1, 0, 0);
+            addWrapped(lines, loc(tree.description), rightW, 0xFFDCD3F1, 0, 0);
             lines.add(new DLine("", C_TEXT, 0, 5));
         }
         lines.add(new DLine(tr("操作提示"), C_ACCENT, 0, 0));
@@ -3630,7 +3790,7 @@ public final class TalentScreen extends Screen {
         addWrapped(lines, tr("· 在画布空白处右键，会在最近的网格位置创建新天赋节点。"), gw, C_MUTED, 0, 0);
         addWrapped(lines, tr("· 在节点上右键选「连接前置」，再左键依次点选它的前置节点；可多选，再点源节点、右键或 Esc 结束。"), gw, C_MUTED, 0, 0);
         addWrapped(lines, tr("· 拖动节点会吸附到粗网格；X/Y 坐标以整格为单位，也可在下方手动输入。"), gw, C_MUTED, 0, 0);
-        addWrapped(lines, tr("· 点「保存」会把整份数据集写入 config/talentatlas/talents.json，并立刻同步给在线玩家。"), gw, C_MUTED, 0, 0);
+        addWrapped(lines, tr("· 点「保存」会把整份数据集写入存档数据包 talentatlas_editor，并立刻同步给在线玩家。"), gw, C_MUTED, 0, 0);
         addWrapped(lines, tr("· 「放弃」会丢弃本次未保存的修改并退出编辑。"), gw, C_MUTED, 0, 0);
         renderLines(g, lines, gx, detailContentTop(), gx + gw, DETAIL_BOTTOM - 12);
         if (!TalentClientState.errors.isEmpty()) {
@@ -3658,9 +3818,8 @@ public final class TalentScreen extends Screen {
         actionButton(g, mx, my, "pick_icon_node", c1x + c1w - chooseW, y, chooseW, 18,
                 tr("选择"), STYLE_GHOST, true);
         y += 24;
-        drawLabel(g, tr("图形"), c1x, y + 5);
-        actionButton(g, mx, my, "pick_shape_node", c1x + 40, y, c1w - 40, 18,
-                shapeLabel(node.shape) + "  ▾", STYLE_GHOST, true);
+        drawLabel(g, tr("贴图"), c1x, y + 5);
+        drawField(g, mx, my, "node.texture", c1x + 40, y, c1w - 40, 18);
         y += 24;
         drawLabel(g, tr("消耗"), c1x, y + 5);
         drawField(g, mx, my, "node.cost", c1x + 34, y, 46, 18);
@@ -3690,11 +3849,17 @@ public final class TalentScreen extends Screen {
         drawField(g, mx, my, "node.desc2", c2x, y, c2w, 18);
         y += 24;
         drawLabel(g, tr("前置"), c2x, y + 5);
+        actionButton(g, mx, my, "toggle_require_mode", c2x + c2w - 244, y - 1, 136, 18,
+                node.requireModeIsAny() ? tr("普通前置：任意一个") : tr("普通前置：全部满足"),
+                node.requireModeIsAny() ? STYLE_CYAN_ACTIVE : STYLE_GHOST, true);
         actionButton(g, mx, my, "edit_trigger_requires", c2x + c2w - 104, y - 1, 104, 18,
                 tr("触发前置"), STYLE_GHOST, true);
         y += 21;
         List<DLine> pre = new ArrayList<>();
-        if (node.requires.isEmpty() && node.triggerRequires.isEmpty()) {
+        boolean hasRequires = node.requires != null && !node.requires.isEmpty();
+        boolean hasTriggers = node.triggerRequires != null && !node.triggerRequires.isEmpty();
+        boolean hasBlocked = node.blockedBy != null && !node.blockedBy.isEmpty();
+        if (!hasRequires && !hasTriggers && !hasBlocked) {
             addWrapped(pre, tr("无（起点天赋）。右键此节点选「连接前置」添加，或点「触发前置」添加触发器。"), c2w, C_DIM, 0, 0);
         } else {
             for (Requirement req : node.requires) {
@@ -3702,13 +3867,27 @@ public final class TalentScreen extends Screen {
                 if (target == null) {
                     pre.add(new DLine(trimToWidth(tr("缺失：%s", req.id), c2w), C_RED, 0, 0));
                 } else {
-                    String nm = target.name == null || target.name.isBlank() ? target.id : target.name;
+                    String nm = loc(target.name == null || target.name.isBlank() ? target.id : target.name);
                     String rankSuffix = req.rank > 1 ? tr(" · %s 级", req.rank) : "";
                     pre.add(new DLine(trimToWidth(tr("· %s%s", nm, rankSuffix), c2w), 0xFFDCD3F1, 0, 0));
                 }
             }
             for (TalentTrigger trigger : node.triggerRequires) {
                 pre.add(new DLine(trimToWidth(tr("触发：%s", triggerSummary(trigger)), c2w), 0xFFC8BEE6, 0, 0));
+            }
+            if (hasBlocked) {
+                pre.add(new DLine(trimToWidth(tr("封锁前置（%s 项，已满足则不可继续学习）", node.blockedBy.size()), c2w),
+                        0xFFFFA3B0, 0, 2));
+                for (Requirement req : node.blockedBy) {
+                    TalentNode target = tree.findNode(req.id);
+                    if (target == null) {
+                        pre.add(new DLine(trimToWidth(tr("缺失：%s", req.id), c2w), C_RED, 0, 0));
+                    } else {
+                        String nm = loc(target.name == null || target.name.isBlank() ? target.id : target.name);
+                        String rankSuffix = req.rank > 1 ? tr(" · %s 级", req.rank) : "";
+                        pre.add(new DLine(trimToWidth(tr("· %s%s", nm, rankSuffix), c2w), 0xFFFFB6C1, 0, 0));
+                    }
+                }
             }
         }
         renderLines(g, pre, c2x, y, c2x + c2w, bottom);
@@ -3876,11 +4055,12 @@ public final class TalentScreen extends Screen {
             TalentTrigger trigger = triggerFieldAt(key);
             if (trigger == null) return "";
             if (key.endsWith(".target")) return triggerTargetPlaceholder(trigger.type);
-            if (key.endsWith(".count")) return trigger.isXp() ? "100" : "10";
+            if (key.endsWith(".count")) return trigger.isPlayerLevel() ? "30" : trigger.isXp() ? "100" : "10";
             if (key.endsWith(".points")) return "1";
             return "";
         }
         if (key.endsWith(".name") || key.endsWith(".desc") || key.matches("node.desc[0-2]")) return tr("未填写");
+        if (key.equals("node.texture")) return tr("默认圆形贴图");
         if (key.endsWith(".icon")) return "minecraft:book";
         return "";
     }
@@ -4021,7 +4201,15 @@ public final class TalentScreen extends Screen {
     // Low-level drawing helpers
     // ===========================================================================================
 
-    private static final int SHAPE_AA = 3;
+    private static final int SHAPE_AA = 2;
+    private static final ResourceLocation NODE_TEX_LOCKED =
+            ResourceLocation.tryParse("talentatlas:textures/gui/node_locked.png");
+    private static final ResourceLocation NODE_TEX_AVAILABLE =
+            ResourceLocation.tryParse("talentatlas:textures/gui/node_available.png");
+    private static final ResourceLocation NODE_TEX_LEARNABLE =
+            ResourceLocation.tryParse("talentatlas:textures/gui/node_learnable.png");
+    private static final ResourceLocation NODE_TEX_OWNED =
+            ResourceLocation.tryParse("talentatlas:textures/gui/node_owned.png");
 
     private static void fillRoundedRect(GuiGraphics g, int x, int y, int w, int h, int r, int color) {
         if (w <= 0 || h <= 0) return;
@@ -4138,41 +4326,29 @@ public final class TalentScreen extends Screen {
     }
 
     /**
-     * Scanline-fills a cached unit polygon. Idle frames use 3x virtual rows for smooth
-     * edges; active drags fall back to 1x so panning and node dragging stay responsive.
+     * Draws a cached unit polygon as a GPU triangle fan (baked into quads because the GUI
+     * render type uses QUADS). This avoids hundreds of per-row fill calls per shape.
      */
     private void fillShape(GuiGraphics g, String shape, float cx, float cy, float radius, int color) {
         if (radius <= 0 || (color >>> 24) == 0) return;
-        int aa = fastRendering ? 1 : SHAPE_AA;
         float[][] poly = unitShape(shape);
-        float minY = Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
-        for (float[] v : poly) {
-            minY = Math.min(minY, v[1]);
-            maxY = Math.max(maxY, v[1]);
-        }
         g.pose().pushPose();
         g.pose().translate(cx, cy, 0f);
-        g.pose().scale(1f / aa, 1f / aa, 1f);
-        int yStart = (int) Math.floor(minY * radius * aa);
-        int yEnd = (int) Math.ceil(maxY * radius * aa);
-        for (int sy = yStart; sy < yEnd; sy++) {
-            float scanY = (sy + 0.5f) / aa;
-            int count = 0;
-            for (int i = 0; i < poly.length; i++) {
-                float[] a = poly[i];
-                float[] b = poly[(i + 1) % poly.length];
-                float ay = a[1] * radius, by = b[1] * radius;
-                if ((ay <= scanY && by > scanY) || (by <= scanY && ay > scanY)) {
-                    float t = (scanY - ay) / (by - ay);
-                    SCAN_X[count++] = a[0] * radius + (b[0] - a[0]) * radius * t;
-                }
-            }
-            java.util.Arrays.sort(SCAN_X, 0, count);
-            for (int i = 0; i + 1 < count; i += 2) {
-                int ix0 = (int) Math.round(SCAN_X[i] * aa);
-                int ix1 = (int) Math.round(SCAN_X[i + 1] * aa);
-                if (ix1 > ix0) g.fill(ix0, sy, ix1, sy + 1, color);
-            }
+        Matrix4f matrix = g.pose().last().pose();
+        VertexConsumer vc = g.bufferSource().getBuffer(RenderType.gui());
+        float a = ((color >>> 24) & 0xFF) / 255f;
+        float r = ((color >> 16) & 0xFF) / 255f;
+        float gr = ((color >> 8) & 0xFF) / 255f;
+        float b = (color & 0xFF) / 255f;
+        for (int i = 0; i < poly.length; i++) {
+            float[] p1 = poly[i];
+            float[] p2 = poly[(i + 1) % poly.length];
+            float x1 = p1[0] * radius, y1 = p1[1] * radius;
+            float x2 = p2[0] * radius, y2 = p2[1] * radius;
+            vc.vertex(matrix, 0f, 0f, 0f).color(r, gr, b, a).endVertex();
+            vc.vertex(matrix, x1, y1, 0f).color(r, gr, b, a).endVertex();
+            vc.vertex(matrix, x2, y2, 0f).color(r, gr, b, a).endVertex();
+            vc.vertex(matrix, x2, y2, 0f).color(r, gr, b, a).endVertex();
         }
         g.pose().popPose();
     }

@@ -145,7 +145,7 @@ public final class TalentCommands {
                                         .executes(ctx -> {
                                             ServerPlayer target = EntityArgument.getPlayer(ctx, "target");
                                             String key = StringArgumentType.getString(ctx, "talent").trim();
-                                            int colon = key.indexOf(':');
+                                            int colon = key.lastIndexOf(':');
                                             if (colon <= 0 || colon == key.length() - 1) {
                                                 return failure(ctx, "天赋格式应为 天赋页ID:天赋ID，例如 example:root");
                                             }
@@ -159,7 +159,7 @@ public final class TalentCommands {
                 .then(Commands.literal("reload")
                         .requires(src -> src.hasPermission(2))
                         .executes(ctx -> {
-                            TalentDataManager.load();
+                            TalentDataManager.reloadDataPacks(ctx.getSource().getServer());
                             TalentService.onConfigReloaded(ctx.getSource().getServer());
                             TalentDataset ds = TalentDataManager.get();
                             int diag = TalentDataManager.errors().size() + TalentDataManager.warnings().size();

@@ -1,278 +1,215 @@
-# Aspiring Magic Master · 天赋星图
+# Talent Atlas
 
-> A **data-driven talent tree framework** for **Minecraft 1.20.1 / Forge / Iron's Spells 'n Spellbooks**.
->
-> **The mod ships no talent content.** There are no built-in talent pages, nodes, point sources or stats. Modpack authors create all content through the in-game visual editor or JSON.
+A data-driven, visual talent tree **framework** for **Minecraft 1.20.1 / Forge**. The mod id is `talentatlas`; the jar ships no talent content and does not depend on Iron's Spells 'n Spellbooks. Modpack authors define talent pages in **data packs** and edit/test them with the in-game visual editor.
 
-- Version: 1.0.2
-- Environment: Minecraft 1.20.1, Forge 47.4.29 (requires ≥ 47.4.0), Iron's Spells 'n Spellbooks 3.16.5+
-- Requires `irons_spellbooks` (and its dependencies) on both client and server.
-- Language: the full UI follows the game language — **English** (`en_us`) and **Simplified Chinese** (`zh_cn`).
-- Installation: put `talentatlas-1.0.2.jar` into `mods/`. On first start, `config/talentatlas-common.toml` is generated.
+Chinese documentation: [README.md](README.md)
 
-> The internal mod ID and jar file name remain `talentatlas` (Forge derives its automatic module name from the jar filename, so an ASCII name is required). The Forge mod list, UI title and translations show **天赋星图**.
->
-> 中文文档：[README.md](README.md)
+## Basics
 
-## What's new in v1.0.2
+- Version: `2.0.0`
+- Environment: Minecraft 1.20.1, Forge 47.4.29 (requires >= 47.4.0)
+- Dependencies: Forge and Minecraft only; install on both client and server
+- Data source: server-side data packs; the dataset is synced to clients
+- Key: `K` opens the talent panel by default
 
-- **Independent point pools per talent page** — the top bar shows this page's available points; learning spends only that page's pool, and reset refunds each page's own invested points. Older single-pool saves migrate to the first page on first load.
-- **Point rules** — a new button in the author-mode top bar opens a visual or raw-JSON editor for seven trigger types: advancement, block placed, block broken, item used, spell cast, entity killed and XP gained. Every `count` matches (or XP amount) awards the page `points` points.
-- **Trigger prerequisites** — a new button in the node editor; a talent's `requires` and `trigger_requires` must both be satisfied. Player details show trigger prerequisites and whether they are met. Trigger progress persists and is not cleared by a talent reset.
-- **New JSON fields** — `point_rules` on a talent page and `trigger_requires` on a node, both also editable as raw JSON.
-- **UI refresh** — pure black backdrop; the top bar now holds Talent Pages, Center/zoom, Author Edit, Acquired Talents, Point Rules (edit mode only), Reset Talents and the current page's available points. **Acquired Talents** is an independent read-only window; clicking a node still opens Talent Details.
-- **Per-page commands** — `/talentatlas points ...` accepts an optional `[pageID]`. When several pages exist and it is omitted, the command lists the available page IDs.
+## Data pack format
 
-![Example talent tree](docs/panel-example-en.webp)
-*Full-window canvas with floating top/bottom drawers: the Talent Pages strip and the bottom Talent Details drawer start collapsed, so the canvas is never squeezed; Acquired Talents is a separate window, and clicking a node opens Talent Details. The example is for demonstration only and is not installed by the mod.*
+One file per talent page:
 
-![Author editor drawer](docs/editor-node-example-en.webp)
-*Full-width bottom editor drawer with three columns: basics, descriptions/prerequisites, and effects. The canvas stays full-size underneath and the drawer can be collapsed.*
-
----
-
-## 1. Players
-
-| Entry | What it does |
-| --- | --- |
-| Press **K** | Open / close the talent panel (rebindable in Options → Controls) |
-| `/talentatlas open` | Open the panel (from the server side too) |
-| **Reset Talents** (right side of the top bar) | Click twice to confirm. Clears all learned talents and refunds each page's invested points **exactly** |
-
-The top bar holds **Talent Pages**, **Center / - / +**, **Author Edit** (when permitted), **Acquired Talents**, **Point Rules** (edit mode only), **Reset Talents** (when anything is learned or invested), this page's available points, and Close. The pannable/zoomable tree canvas fills the whole window with a pure black backdrop; **Talent Pages** opens a floating strip at the top, and selecting a node opens a full-width **Talent Details** drawer at the bottom. Neither floating panel squeezes the canvas.
-
-- **Acquired Talents** opens an independent read-only window listing learned nodes grouped by page with `current / max` ranks; close it with ×, Esc or by clicking outside. Clicking a node on the canvas still opens only **Talent Details** at the bottom.
-- Click a node to see its name, icon, description, **effects** (numbers calculated for the current rank), **prerequisites** (talent and trigger prerequisites), cost and the Learn / Upgrade button.
-- Node colors: **gold** = learned (with a rank badge such as `1/3`; maxed nodes say "Maxed"), **cyan** = available to learn, **purple** = prerequisites met but not enough points, **gray** = prerequisites not met.
-- The server validates every learn: the node must exist, not be maxed, all normal prerequisites must meet their required ranks, all trigger prerequisites must be satisfied, and the player must have enough points **on this page**.
-- Multi-rank talents charge `cost` **per rank**; upgrading needs prerequisites and payment again.
-- All effects are derived on the server from learned ranks on login, respawn, dimension change and `/talentatlas reload`.
-- Controls: drag empty space to pan, scroll to zoom, **Center** resets the view.
-
-### Getting talent points
-
-**Every talent page has its own independent point pool.** Authors can configure automatic sources in the **Point Rules** editor (see below), and modpacks can grant points with commands:
-
-```mcfunction
-talentatlas points add <player> 1 <pageID>   # requires OP level 2 / command block / function permissions
-talentatlas points set <player> 5 <pageID>
-talentatlas points                            # your own points, listed per page
-talentatlas points get <player>
-talentatlas points get <player> <pageID>
+```
+<data pack>/
+  pack.mcmeta                     # pack_format = 15 (1.20.1)
+  data/<namespace>/talentatlas/trees/<path>.json
 ```
 
-- With only one page the trailing page ID may be omitted; with multiple pages it is required, and omitting it makes the command list the available page IDs.
-- `starting_points` in `config/talentatlas-common.toml` (default `0`) is given to **each existing page** when a player's talent data is **first created**. Changing it later does not grant points retroactively.
-- Older single-pool saves (global `points` / `spent`) migrate to the first page on first load.
+The tree id is `<namespace>:<path>` (for example `talentatlas_demo:starter`).
+Node ids are unique inside their tree; a full node key is `talentatlas_demo:starter:root`.
 
-> Points spent by the player are recorded per page as invested points; resetting refunds each page's invested points exactly. Ranks granted for free by an admin `/talentatlas learn` do not add to the invested amount.
-> Player progress is saved per world in `<world>/data/talentatlas_players.dat`.
+Minimal example (a ready-to-use pack lives in `examples/datapack`):
 
-### Player commands
-
-| Command | Permission | Purpose |
-| --- | --- | --- |
-| `/talentatlas open` | player | Open the panel |
-| `/talentatlas points [get]` | player | View your available points / invested / total ranks per page |
-| `/talentatlas reset` | player | Reset all your talents and refund points |
-| `/talentatlas points get <player> [pageID]` | OP 2 | View all pages or one page for another player |
-| `/talentatlas points add <player> <amount> [pageID]` | OP 2 | Add points to one page (page ID optional with a single page) |
-| `/talentatlas points set <player> <amount> [pageID]` | OP 2 | Set one page's available points (page ID optional with a single page) |
-| `/talentatlas reset <player>` | OP 2 | Reset another player |
-| `/talentatlas reload` | OP 2 | Reload `talents.json` and sync + reapply online players |
-| `/talentatlas validate` | OP 2 | Print data errors / warnings |
-| `/talentatlas editor` | OP 2 | Open the panel in author editing mode |
-| `/talentatlas learn <player> <pageID:talentID>` | OP 2 | Grant one rank for free, ignoring prerequisites/points |
-
----
-
-## 2. Authors: two ways to create content
-
-### Option A — In-game visual editor (recommended)
-
-Requirements: the **singleplayer host** (even without cheats) or an **OP level 2** player.
-
-1. Press **K** (or run `/talentatlas editor`).
-2. The panel uses a **full-window canvas with floating top/bottom drawers**. The **Talent Pages** button opens a horizontal floating page strip at the top; the full-width editor drawer can be folded/unfolded with **Author Edit** in the top bar or its own **×**. A permitted player enters author mode via **Author Edit** in the top bar (or the empty-state **Enter Author Edit Mode** button when there is no data). With an empty dataset a "New Talent Page" is created automatically and the bottom editor drawer opens.
-3. The bottom editor drawer has three columns: basics on the left, descriptions and prerequisites in the middle, effects on the right. Scroll the mouse wheel over the effects column when it is long:
-   - **Page settings**: Name, Icon (type an ID or click **Select** to choose from your inventory or search all items by name/ID), Desc.
-   - **Canvas**: **right-click a blank area** to create a talent node on the nearest free coarse-grid cell. Left-click to select and drag nodes to arrange them; dragging also snaps to the coarse grid and will not stack onto an occupied cell. Grid dots show the snap targets. X/Y can also be typed as whole-cell coordinates in the bottom editor.
-    - **Node fields**: left column — Name, **Icon** (the item shown inside), **Shape** (visual frame picker), Cost, Rank (max rank), X/Y, Delete This Talent; middle column — Effect Description, Author Description, prerequisites and Trigger Prereqs; right column — effect cards, Add Effect and Effects JSON.
-     - **Shape**: click the Shape button to preview and pick **Circle / Diamond / Hexagon / Star / Shield**. The change applies immediately and can be changed again at any time. Node frames now use finer edge rendering and the inner item icon is sized to fit each shape, so it no longer looks as over-enlarged/pixelated as before. The shape is stored in the node data as `shape` and appears for players too.
-   - **Descriptions**: **Effect Description** is optional — when empty it is generated from the effects; you can also type your own override. **Author Description** holds up to three lines of flavour text. The player detail panel shows them as separate "Effect Description" and "Author Description" sections.
-   - **Point Rules**: click **Point Rules** in the top bar to edit the current page's point sources. **+ Add Rule** lets you choose one of seven trigger types and fill in target, count / XP and point reward; **Rules JSON** edits the raw `point_rules` array. The × on each card deletes it. Rule IDs are generated by the editor (use JSON to customize them).
-   - **Trigger Prereqs**: the **Trigger Prereqs** button beside Prerequisites opens the current node's `trigger_requires` window. Added conditions appear as cards with target and count / XP fields; **Trigger JSON** edits the raw array. Trigger prerequisites and normal prerequisites are both shown in the draft.
-   - **Effects** are a list of visual cards; you can add several. Click **+ Add Effect** and choose **Attribute / Spell / Tag / Command**.
-     - **Attribute**: click the picker on the card to search every registered attribute in the modpack (Iron's Spells namespace and mana/spell/cast/cooldown related attributes and addons are listed first). Enter **Value** and **Per rank**, and choose **Add / Base % / Total %**. Multiple attribute cards stack and each card can be deleted individually.
-     - **Spell**: the picker lists all enabled spells and searches by name or ID (addons included). Template defaults: max mana +10 for attributes, Eldritch Blast for spells, `talentatlas:example` for tags, and a `say ...` command for commands.
-     - **Tag / Command**: type the fields directly; command cards also have an optional revoke command.
-   - **Effects JSON (Advanced)**: a separate window opened from the effects header. It edits this node's complete `effects` array directly; the array is pretty-printed on open. Enter inserts a newline, Ctrl+Enter or **Apply** validates and applies, ESC closes. Normal authors can use visual cards only.
-   - **Link Prerequisite**: the bottom-bar Link button is gone. **Right-click an existing node on the canvas → Link Prerequisite**, then left-click its prerequisite nodes in turn (click a prerequisite again to remove it). Multiple prerequisites are allowed. Click the source node again, right-click anywhere on the canvas, or press Esc to finish. A cycle is reported by validation before saving.
-   - **Delete This Talent**: click twice to confirm. It removes the node from the current draft and cleans up references in other nodes.
-    - **+ New Talent Page** (at the right end of the floating Talent Pages strip in author mode) adds another page. Page and node IDs are generated by the editor and cannot be changed in the GUI (edit the JSON to rename IDs).
-4. Click **Save** at the left of the bottom drawer's header. The client checks locally, the server validates again, then writes pretty UTF-8 JSON to `config/talentatlas/talents.json`, keeps a one-generation `talents.json.bak`, syncs to online players and reapplies existing talent effects immediately.
-5. **Discard** leaves editing and throws away unsaved changes. With unsaved changes, ESC or the close button is blocked to prevent accidental loss.
-
-Editor notes:
-
-- Text input: click a field; `Enter` commits, `ESC` cancels the field, `Tab` commits; `Ctrl+A/C/X/V` work; Chinese text can be pasted from the clipboard. Clicking elsewhere commits a field; invalid numbers show a notice and restore the previous value. The Effects JSON window is the exception: Enter inserts a newline, Ctrl+Enter applies, ESC closes it.
-- Right-click actions: **right-click empty canvas = create a talent on the nearest free grid cell**; **right-click an existing node = node menu (Link Prerequisite)**. While linking, right-clicking first cancels linking. The canvas has no New Talent / Link Prerequisite buttons; Save and Discard live in the bottom drawer's header and the zoom/fit controls are in the top bar.
-- Each Save overwrites `talents.json` and keeps the previous file as `.bak` (one generation only). Avoid hand-editing the file while an editor is open.
-- Deleting a whole talent page is currently done by editing JSON / removing it from the file, then `/talentatlas reload`.
-- The server rejects save packets from players without editing permission.
-
-### Option B — Write `config/talentatlas/talents.json` directly
-
-Good for bulk work, copying or generating with scripts. After editing run `/talentatlas reload`; `/talentatlas validate` and the log show detailed errors.
-
-A full sample is in [`examples/talents.example.json`](examples/talents.example.json) — **for demonstration only**. Copy it to `<game dir>/config/talentatlas/talents.json` and run `/talentatlas reload`; with this single page, run `/talentatlas points add <you> 6` (append `example` when multiple pages exist) and press K. The sample page contains four regular nodes plus one trigger-prerequisite demo node that unlocks after breaking 3 dirt blocks; the page also awards 1 point for every 8 blocks of any type broken.
-
-#### Data model
-
-```jsonc
+```json
 {
-  "schema": 1,
-  "trees": [
+  "name": "Example Tree",
+  "icon": "minecraft:enchanted_book",
+  "description": "A minimal example.",
+  "point_rules": [
+    { "id": "mining", "type": "block_break", "target": "minecraft:stone", "count": 3, "points": 1 }
+  ],
+  "talents": [
     {
-      "id": "example",                    // lowercase letters, digits, _ . -; globally unique
-      "name": "Example Talent Page",
-      "icon": "minecraft:enchanted_book", // any registered item ID
-      "description": "Shown in the bottom overview drawer",
-      "point_rules": [                    // optional: this page's own point sources
-        { "id": "rule_break", "type": "block_break", "target": "minecraft:stone", "count": 10, "points": 1 }
-      ],
-      "talents": [
-        {
-          "id": "root",                   // unique within this page
-          "name": "Example: Initiation",
-          "description": ["Author line 1", "Author line 2"], // a single string is accepted too
-          "effect_description": "Optional authored effect summary; empty means auto-generate from effects",
-          "icon": "irons_spellbooks:arcane_essence",
-          "shape": "hexagon",             // optional: circle / diamond / hexagon / star / shield; default circle
-          "x": 0, "y": 0,                 // coarse grid coordinates; 1 = one cell
-          "cost": 1,                      // price per rank, ≥ 0
-          "max_rank": 1,                  // 1..512
-          "requires": [                   // must all be satisfied to learn / upgrade; [] = starting node
-            "other_node",                 // string = that prerequisite must be at least rank 1
-            { "id": "another", "rank": 2 } // or an explicit required rank
-          ],
-          "trigger_requires": [           // optional: extra trigger prerequisites; must also be satisfied
-            { "type": "xp_gain", "count": 100 }
-          ],
-          "effects": [
-            { "type": "attribute", "attribute": "irons_spellbooks:max_mana", "amount": 10, "per_rank": 5, "operation": "add" }
-          ]
-        }
+      "id": "root",
+      "name": "Spark",
+      "description": ["Start here."],
+      "icon": "minecraft:blaze_powder",
+      "x": 0,
+      "y": 0,
+      "cost": 0,
+      "max_rank": 1,
+      "requires": [],
+      "effects": [
+        { "type": "attribute", "attribute": "minecraft:generic.max_health", "amount": 2, "per_rank": 1, "operation": "add" }
       ]
     }
   ]
 }
 ```
 
-- IDs may contain only lowercase letters, digits, `_`, `.`, `-`. References use `pageID:talentID` (e.g. `example:root`).
-- Defaults: `x`/`y` 0, `cost` 1, `max_rank` 1, `icon` `minecraft:enchanted_book`, `shape` `circle`.
-- `shape` accepts `circle`, `diamond`, `hexagon`, `star` or `shield`; any other value is a validation error. In-game, pick it visually in the editor instead of typing it.
-- `x`/`y` are whole grid cells. If an older JSON file contains decimals they are rounded to the nearest cell when loaded; right-click creation and dragging snap to the coarse grid and save integer coordinates.
-- `description` is the **author description** (flavour text) and accepts a string or an array of lines.
-- `effect_description` is an optional **effect description** override. If empty/omitted, the detail panel generates the effect description automatically from `effects`. This field is presentation-only and never changes effect execution.
-- `point_rules` is an optional **per-page point-source** array and `trigger_requires` is an optional **node trigger-prerequisite** array. Both use the same trigger fields; with neither present, older data behaves exactly as before. The next section defines their semantics.
-- Unknown fields are ignored. Unknown effect types, missing prerequisites, duplicate IDs, cycles and self-prerequisites are **errors** that block saving from the editor. Hand-edited files with errors are still loaded as far as possible and reported in the panel/log.
-- Unknown item / Iron's attribute / spell references are **warnings**: missing items show a placeholder dot, unknown attributes or spells are skipped at runtime without crashing. A missing item does not affect the selected frame shape.
+### Text and localization
 
-#### Point sources and trigger prerequisites
+Fields such as `name`, `description` and `effect_description` may contain either literal text or a Minecraft translation key (for example `talent.mypack.tree.root.name`). On the client every string is resolved through the active language: a known key shows the translation, an unknown one is displayed literally.
 
-`point_rules` lives on a talent page; `trigger_requires` lives on a node. Both use these fields:
+Put translations in the standard resource-pack location:
 
-| Field | Meaning |
-| --- | --- |
-| `id` | Only for `point_rules`; unique within the page. If omitted the loader generates `rule_1`, `rule_2`, ... (hand-written rules are easier to maintain with explicit IDs). |
-| `type` | `advancement` / `block_place` / `block_break` / `item_use` / `spell_cast` / `entity_kill` / `xp_gain` |
-| `target` | Block / item / spell / entity resource ID (e.g. `minecraft:stone`, `irons_spellbooks:fireball`); for advancements use the advancement ID (e.g. `minecraft:story/root`). Blank or `*` means any target; `xp_gain` needs no target. |
-| `count` | For `xp_gain`, the XP amount required; otherwise the number of matches. Default 1; for `advancement` it is fixed at 1 (once per achievement). |
-| `points` | Only for `point_rules`: points awarded per completed `count`, default 1. `trigger_requires` ignores it. |
-
-- `point_rules`: whenever matching events accumulate to `count` (XP is counted by experience gained), the owning page is awarded `points`; the remainder keeps accumulating. Point-rule progress and trigger-prerequisite progress are both saved in player data. Resetting talents clears learned ranks and refunds points but does NOT clear this accumulated progress.
-- `trigger_requires`: a node requires **all** of its trigger conditions to be met, in addition to the normal `requires`.
-- `advancement` is checked directly against the player's completed advancements (blank / `*` = any advancement, at least one). Other types accumulate from player events. Trigger prerequisites are keyed per player by `(type, target)` and can be shared by multiple nodes or pages.
-- Point-rule progress is tracked per `(page, rule ID)`, so different pages can use completely different sources; one block place, break, item use, spell cast, kill or XP event can match rules on several pages and award each of them independently.
-
-### Built-in effect types
-
-Each entry goes in a node's `"effects"` array. `per_rank` is optional (default 0). Let `r` be the learned rank (the UI previews rank 1 when unlearned):
-
-| type | Fields | Behavior |
-| --- | --- | --- |
-| `attribute` | `attribute` (required), `amount` (required number), `per_rank` (optional number), `operation` (optional: `add` / `multiply_base` / `multiply_total`, default `add`) | Adds a transient attribute modifier. Value = `amount + per_rank × (r−1)`. `add` = vanilla ADDITION; `multiply_base` / `multiply_total` = vanilla MULTIPLY_BASE / MULTIPLY_TOTAL (`0.05` = +5%). Removed on reset / when no longer owned; other mods' modifiers are untouched. |
-| `spell` | `spell` (required, e.g. `irons_spellbooks:eldritch_blast`) | Unlocks a learnable Iron's spell through Iron's own `SyncedSpellData.learnSpell`. Only spells actually granted by the talent system are remembered and revoked later; spells already learned naturally are kept on reset. **Note (verified on 3.16.5):** only the **Eldritch** school is flagged as requiring learning. Fireball and other schools are already known by Iron's rules, so this effect gives no visible unlock for them (the validator warns). Learnable IDs include `irons_spellbooks:eldritch_blast`, `abyssal_shroud`, `sonic_boom`, `planar_sight`, `telekinesis`, `sculk_tentacles`, `pocket_dimension`. |
-| `tag` | `tag` (required, no whitespace) | Adds a scoreboard tag (`/tag`). Removed when revoked. Use a namespaced unique tag such as `talentatlas:example/ember` to avoid touching other mods' tags. |
-| `command` | `command` (required), `revoke_command` (optional) | Runs `command` once each time a rank is learned, as the player's command source with permission level 4 and suppressed output. Supports `%player%`, `%uuid%`, `%rank%` (new rank). On reset (or losing the talent), `revoke_command` runs once. A leading `/` is allowed. |
-
-`command` details: commands are **not** re-run on login/respawn/normal reload (avoids reward exploits). `revoke_command` only runs when the player is reset or loses the talent. If you simply delete a talent containing `revoke_command` from JSON, existing online ranks remain as inert data; reset affected players first if needed.
-
-### Common Iron's attribute IDs for `attribute`
-
-`irons_spellbooks:max_mana`, `mana_regen`, `spell_power`, `spell_resist`, `cooldown_reduction`, `cast_time_reduction`, `summon_damage`, `casting_movespeed`, plus the nine schools × `_spell_power` and × `_magic_resist` (prefix: `fire_`, `ice_`, `lightning_`, `holy_`, `ender_`, `blood_`, `evocation_`, `nature_`, `eldritch_`). Any vanilla or modded attribute ID works too (e.g. `minecraft:generic.max_health`). The mod only applies the formula above as vanilla attribute modifiers; semantics of the value are defined by the attribute's owner.
-
-### Granting points from a modpack
-
-Any command-capable source works:
-
-```mcfunction
-# With multiple talent pages, pass the page ID after the amount; omit it when there is only one page.
-execute as @s run talentatlas points add @s 1 example
+```
+<resource pack or resource-bearing mod>/assets/<namespace>/lang/zh_cn.json
+<resource pack or resource-bearing mod>/assets/<namespace>/lang/en_us.json
 ```
 
-See [`examples/point_rewards.mcfunction`](examples/point_rewards.mcfunction). A KubeJS 6 example (API differences between KubeJS minor versions may apply):
+Do not embed per-language maps in the data-pack JSON.
 
-```js
-// kubejs/server_scripts/talentatlas_rewards.js
-const examplePageId = 'example'
-PlayerEvents.loggedIn(event => {
-  event.server.runCommandSilent(`talentatlas points add ${event.player.username} 1 ${examplePageId}`)
-})
+### Fields
+
+Tree file (`trees/<path>.json`):
+
+| Field | Description |
+|---|---|
+| `name` | Tree name (required) |
+| `icon` | Item id used as the icon, default `minecraft:enchanted_book` |
+| `description` | Optional overview text |
+| `point_rules` | Optional point reward rules |
+| `talents` | Node array |
+
+Node fields (normalized by the validator):
+
+| Field | Description |
+|---|---|
+| `id` | Unique within the tree (lowercase letters, digits, `_ . -`), required |
+| `name` | Talent name, required |
+| `description` | String or string array shown in the details panel |
+| `effect_description` | Optional manual effect summary; generated from effects when blank |
+| `icon` | Item id, default `minecraft:enchanted_book` |
+| `texture` | Optional PNG texture resource id for the node background (for example `mypack:textures/gui/node.png`, supplied by a resource pack or mod). Blank uses the built-in circular texture; the legacy `shape` field is ignored |
+| `x`, `y` | Coarse grid coordinates (rounded) |
+| `cost` | Points per rank, default 1 |
+| `max_rank` | Maximum rank, default 1 |
+| `requires` | Ordinary prerequisites; a string means rank 1, or use `{ "id": "...", "rank": 2 }`; all must be met by default, or any one when `require_mode` is `any` |
+| `require_mode` | Optional: `all` (default, every entry required) or `any` (any one entry is enough); applies only to this node's `requires`. An empty `requires` is always satisfied as a starting node; in `any` mode a missing target or an insufficient rank never counts as satisfied |
+| `blocked_by` | Optional blocking/anti-requisite array using the same format as `requires` (a string or `{ "id": "...", "rank": N }`). Once the player meets any entry's rank (`owned rank >= rank`), this node can no longer be learned or upgraded; any one satisfied entry blocks by default |
+| `trigger_requires` | Trigger prerequisites; combined according to `trigger_mode` and checked together with `requires` |
+| `trigger_mode` | Optional: `all` (default, every entry required) or `any` (any one entry is enough); applies only to this node's `trigger_requires`, never to `point_rules`; ordinary `requires` are still judged by `require_mode` (all by default) |
+| `effects` | Effects; unknown types fail validation |
+
+### Prerequisite combinations and blocking (require_mode / blocked_by)
+
+Node prerequisites come in three groups. Learning/upgrading requires both of the following:
+
+1. Ordinary prerequisites `requires`, combined by `require_mode` (`all` by default, every entry required; `"any"` needs just one satisfied entry). An empty `requires` is always satisfied as a starting node.
+2. Trigger prerequisites `trigger_requires`, combined by `trigger_mode` (`all` by default). The two groups are independent; both must pass.
+
+`blocked_by` is a negative condition: once satisfied, the node is forbidden. It uses the same format as `requires`. If the player meets any `blocked_by` entry's rank (omitting `rank` means rank 1), the node is blocked no matter what the ordinary prerequisites, trigger prerequisites and talent points say: it cannot be learned or upgraded any further. `blocked_by` only inspects current owned ranks and **never revokes ranks that are already learned**; it only prevents future learning/upgrades. It is not a forward dependency edge and is not part of prerequisite cycle detection. Resetting talents clears owned ranks, so the blocking condition stops applying as well.
+
+```json
+{
+  "id": "frost_mastery",
+  "name": "Frost Mastery",
+  "description": ["Master fire or water, but once you specialise in one you cannot go back."],
+  "requires": ["fire_root", { "id": "water_root", "rank": 2 }],
+  "require_mode": "any",
+  "blocked_by": ["fire_mastery", { "id": "berserker", "rank": 3 }],
+  "effects": []
+}
 ```
 
-You can also use `starting_points` or any quest system. KubeJS is not a hard dependency; `tag` effects and commands are enough for integration.
+In this example the ordinary prerequisite passes once either `fire_root` (rank >= 1) or `water_root` (rank >= 2) is learned. However, once `fire_mastery` is owned or `berserker` reaches rank 3, the node becomes blocked and can no longer be learned or upgraded (owned ranks stay).
 
----
+### Built-in effects
 
-## 3. Data, sync and compatibility
+| type | Fields | Behaviour |
+|---|---|---|
+| `attribute` | `attribute`, `amount`, `per_rank`, `operation` | Applies an attribute modifier; operation is `add` / `multiply_base` / `multiply_total` (0.1 = 10% for the percentage operations) |
+| `tag` | `tag` | Grants a scoreboard tag while owned; removed on reset/removal |
+| `command` | `command`, optional `revoke_command` | Runs a command as permission level 4 on learn/upgrade and optionally on reset; supports `%player%`, `%uuid%`, `%rank%` |
 
-- **Server-authoritative**: the server loads and validates `talents.json`; clients only display and request edits. Editing client files cannot grant points or bypass prerequisites.
-- **Sync**: a snapshot (definitions + that player's ranks / per-page points and invested amounts / satisfied trigger-prerequisite nodes / edit permission) is sent on login, on open request, after learn/reset/save, after `/talentatlas reload`, and whenever a point rule rewards points or a trigger prerequisite unlocks.
-- **Files**:
-  - Content: `<game dir>/config/talentatlas/talents.json` (created by the editor; absent = empty dataset)
-  - Settings: `<game dir>/config/talentatlas-common.toml`
-  - Player progress: `<world>/data/talentatlas_players.dat` (Overworld SavedData; ranks, per-page points, point-rule progress and trigger-prerequisite progress)
-  - Backup: `<game dir>/config/talentatlas/talents.json.bak`
-- **Localization**: all built-in UI, buttons, notices, command feedback and validator diagnostics follow the player's selected game language (English / Simplified Chinese) via `assets/talentatlas/lang`. Author-written names and descriptions are displayed verbatim and are not machine-translated. Author content is not automatically localized.
-- **Icons and shapes**: `icon` is the item drawn inside the node (any registered item ID from vanilla, Iron's Spells or addons; a missing item falls back to a placeholder dot). `shape` is the outer frame (`circle`, `diamond`, `hexagon`, `star` or `shield`) and is chosen visually in the editor.
-- **Rendering**: the UI is laid out on a 960×540 virtual canvas and scales to fit the window. The backdrop is opaque pure black. Prerequisite links are **straight lines** between nodes. Node frames and links use cached polygons/sampled scanlines, with sampling density automatically lowered during active drags so panning and node dragging remain responsive. Node icons are scaled down per shape to avoid looking overly enlarged/pixelated.
-- **Known boundaries**:
-  - Effects apply while a player is online; editing offline data is reconciled when they next log in.
-  - Deleting/renaming node IDs leaves old player ranks as inert data (not shown / no effects). `/talentatlas reset` affected players or keep IDs stable.
-  - Non-advancement triggers are not retroactive: adding a previously untracked `(type, target)` condition starts counting from future events only. `advancement` checks current completion state directly. Resetting talents does not clear point-rule or trigger-prerequisite progress.
-  - Only the four effect types above exist; there is no hard-coded "reduce cooldown by X per spell" effect — compose attributes/formulas.
-  - `command` effects are data-driven admin commands; only let trusted people edit `talents.json` or enter the editor as OP.
+The core intentionally provides only these three generic effect types. Other mods can be bridged through `command`, or through future extension APIs.
 
----
+### Triggers
 
-## 4. Build from source
+Shared by `point_rules` and `trigger_requires`:
+
+| type | target |
+|---|---|
+| `advancement` | Advancement id; blank or `*` means any |
+| `block_place` / `block_break` | Block id; blank or `*` means any |
+| `item_use` | Item id; blank or `*` means any (items with a use duration count on finish) |
+| `entity_kill` | Entity type id; blank or `*` means any |
+| `xp_gain` | Target ignored; `count` is the required XP amount |
+| `item_pickup` | Item id; blank or `*` means any (when the player picks up an item) |
+| `item_crafted` | Item id; blank or `*` means any (when the player takes a crafted result) |
+| `item_smelted` | Item id; blank or `*` means any (when the player takes a smelted result) |
+| `block_interact` | Block id; blank or `*` means any (right-click/interact with a block; main hand only, once per interaction) |
+| `entity_interact` | Entity type id; blank or `*` means any (interact with an entity; main hand only, once per interaction) |
+| `dimension_enter` | Dimension id, e.g. `minecraft:the_nether`; blank or `*` means any (when the player enters a dimension) |
+| `item_equip` | Item id; blank or `*` means any (when a new item is equipped in an armor or hand slot; clearing a slot does not count) |
+| `player_death` | Target ignored; `count` = number of deaths (each death counts once for the dying player only) |
+| `entity_hit` | Entity type id; blank or `*` means any (when the player attacks and hits an entity; once per attack) |
+| `damage_taken` | Damage type id, e.g. `minecraft:lava` or `minecraft:fall`; blank or `*` means any (once per hurt event, not per damage point) |
+| `player_level` | Target ignored; `count` = the required experience level threshold (reaching that level satisfies it: current or highest level >= threshold; it is not a count of level-ups) |
+| `biome_visit` | Biome id, e.g. `minecraft:plains`; blank or `*` means any; `count` = number of entries into different biomes (staying in the same biome does not count again) |
+
+Rule fields: `id` (only for `point_rules`, unique per tree), `type`, `target`, `count` (default 1), `points` (only for `point_rules`, default 1).
+For block (`block_place` / `block_break` / `block_interact`), item (`item_use` / `item_pickup` / `item_crafted` / `item_smelted` / `item_equip`), entity type (`entity_kill` / `entity_interact` / `entity_hit`) and biome (`biome_visit`) triggers, `target` also accepts a tag written as `#namespace:path`, for example `#minecraft:logs`, `#minecraft:skeletons` or `#minecraft:is_forest`. The event counts when its actual ID belongs to that tag; tag contents are read from the current data pack at runtime (so `/reload` changes take effect). `advancement`, `dimension_enter` and `damage_taken` do not support tags; `xp_gain`, `player_death` and `player_level` ignore `target` (any value is treated as `*`) and do not support tags.
+For `player_level`, `count` is the required experience level: a node trigger prerequisite checks the player's current or highest-ever level against it in real time, so a player who is already above the threshold on login/sync is immediately satisfied (no accumulation from zero), and it stays satisfied if the level later drops. In `point_rules`, each rule pays its `points` once when that level is first reached (a rule-progress flag records the claim), so dropping below and rising back does not pay again. For `player_death`, `count` is the accumulated number of deaths.
+For `biome_visit`, `count` counts entries into different biomes: the first check (no record in an old save) counts as entering the current biome once; only a change of the current biome id adds 1, and staying in the same biome does not repeat. Dimension changes and teleports are judged by biome id changes the same way. The server checks every 20 ticks, and only reads the biome when the current dataset configures a `biome_visit` rule or trigger prerequisite. The last biome is persisted with the player data.
+`trigger_mode` belongs to nodes only: `"any"` means any single entry in `trigger_requires` is enough (invalid entries never count as satisfied), while ordinary `requires` must still pass according to `require_mode` (all by default); omitting it or writing `"all"` keeps the original all-required behaviour.
+Trigger progress is persisted and is not cleared by resetting talents.
+
+Example `point_rules` for the new triggers:
+
+```json
+[
+  { "id": "first_death", "type": "player_death", "count": 1, "points": 1 },
+  { "id": "hit_skeleton", "type": "entity_hit", "target": "#minecraft:skeletons", "count": 10, "points": 2 },
+  { "id": "lava_bath", "type": "damage_taken", "target": "minecraft:lava", "count": 1, "points": 1 },
+  { "id": "level_30", "type": "player_level", "count": 30, "points": 3 },
+  { "id": "explorer", "type": "biome_visit", "target": "minecraft:plains", "count": 1, "points": 1 }
+]
+```
+
+Copy `examples/datapack` to `saves/<world>/datapacks/TalentAtlasDemo` (or `world/datapacks/` on a server) to try it. If it is not picked up, run `/datapack list`, optionally `/datapack enable "file/TalentAtlasDemo"`, then `/reload`.
+
+## In-game editor
+
+- Press `K` to open the panel; OP 2 players can enter **Author Edit** mode or use `/talentatlas editor`.
+- Create/edit/delete trees and nodes, drag nodes, connect prerequisites, edit point rules, trigger prerequisites, effect cards and raw JSON.
+- **Save location:** `<world>/datapacks/talentatlas_editor/data/<namespace>/talentatlas/trees/<path>.json`. Saving creates/enables the `talentatlas_editor` data pack automatically and reloads server resources.
+- Saving writes **all currently loaded trees** into the editor pack (a copy of what is loaded); stale editor files for removed trees are deleted. To publish, copy `datapacks/talentatlas_editor` and rename it as your own data pack.
+- The legacy `config/talentatlas/talents.json` is read only as a fallback when no data-pack trees exist. Old data is not migrated automatically and it is no longer the main save target.
+- Saving syncs online players immediately; the server remains authoritative and validates every save.
+
+## Commands (OP 2 where required)
+
+| Command | Description |
+|---|---|
+| `/talentatlas open` | Ask the server to open the panel for you |
+| `/talentatlas editor` | Open in author edit mode |
+| `/talentatlas points` / `points get <player> [treeId]` | Show available points |
+| `/talentatlas points add\|set <player> <amount> [treeId]` | Add or set page points |
+| `/talentatlas reset [player]` | Reset all talents and refund points spent on the current tree |
+| `/talentatlas learn <player> <treeId:nodeId>` | Admin grant one rank, ignoring prerequisites and cost; namespaced example: `talentatlas_demo:starter:root` |
+| `/talentatlas reload` | Rediscover and reload data packs, then resync online players |
+| `/talentatlas validate` | Validate the current dataset and print diagnostics |
+
+## Build
 
 ```powershell
-# Requires JDK 17+ (Gradle 8.8; tested with JDK 21 running Gradle and toolchain 17 compiling)
-$env:JAVA_HOME = 'C:\Program Files\Java\jdk-21.0.12'
-# First put the Iron's Spells 'n Spellbooks 3.16.5 jar into libs/ (third-party jars are not bundled in this repo):
-#   libs/irons_spellbooks-1.20.1-3.16.5.jar
-.\gradlew.bat build
-# Output: build/libs/talentatlas-1.0.2.jar
+$env:JAVA_HOME = 'C:\Program Files\Java\jdk-21.0.12'   # any JDK 17+
+cd irontalents
+.\gradlew.bat build --no-daemon --console=plain
+# Output: build/libs/talentatlas-2.0.0.jar
 ```
 
-- Source: `src/main/java/com/talentatlas/...`
-- Key classes: `data/TalentJson.java`, `data/TalentValidator.java`, `data/TalentTrigger.java` (model/triggers/validation); `player/TalentService.java`, `player/TalentEffects.java`, `player/TalentTriggers.java`, `player/TriggerEvents.java`, `player/PlayerTalentData.java` (per-page points, actions/effects, event triggers); `client/TalentScreen.java` (player panel + author editor); `i18n/Phrase.java`, `i18n/L10n.java` (localization); `network/ModNetwork.java` (Forge SimpleChannel packets).
-- Compile dependency only: `libs/irons_spellbooks-1.20.1-3.16.5.jar` (not shaded; Iron's Spells is a required runtime dependency). The jar is subject to its own license and is **not included in this repository** — get it from the official Iron's Spells 'n Spellbooks release and place it in `libs/` (keep the file name, or adjust the `fileTree` in `build.gradle`).
-- Language files: `src/main/resources/assets/talentatlas/lang/{en_us,zh_cn}.json`. Built-in UI templates are keyed by their Chinese source text; add a matching entry to both files when adding new text.
+No third-party jars are needed in `libs/`; Gradle resolves Minecraft/Forge dependencies itself.
 
-## 5. License
+## License
 
-MIT. See `LICENSE`.
+MIT; see [LICENSE](LICENSE).
