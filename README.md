@@ -1,31 +1,31 @@
-# 天赋星图 · Talent Atlas
+# Talent Atlas
 
-面向 **Minecraft 1.20.1 / Forge** 的数据驱动可视化天赋树**框架**。modId 为 `talentatlas`，jar 里不内置任何天赋内容，也不依赖 Iron's Spells 'n Spellbooks。整合包作者用**数据包**定义天赋页，用游戏内可视化编辑器编辑和测试。
+A data-driven, visual talent tree **framework** for **Minecraft 1.20.1 / Forge**. The mod id is `talentatlas`; the jar ships no talent content. Modpack authors define talent pages in **data packs** and edit/test them with the in-game visual editor.
 
-English documentation: [README.en.md](README.en.md)
+Chinese documentation: [README.zh_cn.md](README.zh_cn.md)
 
-## 基本信息
+## Basics
 
-- 版本：`2.0.0`
-- 环境：Minecraft 1.20.1，Forge 47.4.29（要求 ≥ 47.4.0）
-- 依赖：仅 Forge 和 Minecraft；客户端与服务端都需要安装本模组
-- 数据来源：服务端加载的数据包，内容通过同步包发给客户端
-- 键位：默认按 `K` 打开天赋面板
+- Version: `2.0.0`
+- Environment: Minecraft 1.20.1, Forge 47.4.29 (requires >= 47.4.0)
+- Dependencies: Forge and Minecraft only; install on both client and server
+- Data source: server-side data packs; the dataset is synced to clients
+- Key: `K` opens the talent panel by default
 
-## 数据包格式
+## Data pack format
 
-每个天赋页一个文件：
+One file per talent page:
 
 ```
-<数据包>/
-  pack.mcmeta                     # pack_format = 15（1.20.1）
-  data/<命名空间>/talentatlas/trees/<路径>.json
+<data pack>/
+  pack.mcmeta                     # pack_format = 15 (1.20.1)
+  data/<namespace>/talentatlas/trees/<path>.json
 ```
 
-天赋页 ID 就是 `<命名空间>:<路径>`，例如 `talentatlas_demo:starter`。
-节点 ID 在页内唯一，完整节点键是 `talentatlas_demo:starter:root`。
+The tree id is `<namespace>:<path>` (for example `talentatlas_demo:starter`).
+Node ids are unique inside their tree; a full node key is `talentatlas_demo:starter:root`.
 
-最小示例（`examples/datapack` 里有可直接使用的完整示例包）：
+Minimal example (a ready-to-use pack lives in `examples/datapack`):
 
 ```json
 {
@@ -54,65 +54,65 @@ English documentation: [README.en.md](README.en.md)
 }
 ```
 
-### 文本与本地化
+### Text and localization
 
-`name`、`description`、`effect_description` 等文本可以直接写普通文本，也可以写 Minecraft 翻译键（例如 `talent.mypack.tree.root.name`）。客户端显示时会通过当前语言解析：有对应条目就显示译文，没有就原样显示文本。
+Fields such as `name`, `description` and `effect_description` may contain either literal text or a Minecraft translation key (for example `talent.mypack.tree.root.name`). On the client every string is resolved through the active language: a known key shows the translation, an unknown one is displayed literally.
 
-翻译文件按标准资源包位置提供：
+Put translations in the standard resource-pack location:
 
 ```
-<资源包或带资源的模组>/assets/<命名空间>/lang/zh_cn.json
-<资源包或带资源的模组>/assets/<命名空间>/lang/en_us.json
+<resource pack or resource-bearing mod>/assets/<namespace>/lang/zh_cn.json
+<resource pack or resource-bearing mod>/assets/<namespace>/lang/en_us.json
 ```
 
-不要在数据包 JSON 里直接写多语言映射。
+Do not embed per-language maps in the data-pack JSON.
 
-### 字段说明
+### Fields
 
-天赋页（`trees/<路径>.json`）：
+Tree file (`trees/<path>.json`):
 
-| 字段 | 说明 |
+| Field | Description |
 |---|---|
-| `name` | 天赋页名称（不能为空） |
-| `icon` | 物品 ID，用作图标，默认 `minecraft:enchanted_book` |
-| `description` | 可选，显示在概览中的介绍 |
-| `point_rules` | 可选，点数获取规则数组 |
-| `talents` | 节点数组 |
+| `name` | Tree name (required) |
+| `icon` | Item id used as the icon, default `minecraft:enchanted_book` |
+| `description` | Optional overview text |
+| `point_rules` | Optional point reward rules |
+| `talents` | Node array |
 
-节点最终会被校验器规范化；常用字段：
+Node fields (normalized by the validator):
 
-| 字段 | 说明 |
+| Field | Description |
 |---|---|
-| `id` | 页内唯一 ID（小写字母、数字、`_ . -`），必填 |
-| `name` | 节点名称，必填 |
-| `description` | 字符串或字符串数组，显示在详情中 |
-| `effect_description` | 可选，手写的效果描述；留空时按效果自动生成 |
-| `icon` | 物品 ID，默认 `minecraft:enchanted_book` |
-| `texture` | 可选，节点底图 PNG 的资源路径（如 `mypack:textures/gui/node.png`，需由资源包或模组提供）；留空使用内置圆形贴图。旧字段 `shape` 会被忽略 |
-| `x`, `y` | 粗网格坐标（会取整），决定节点位置 |
-| `cost` | 每级消耗的点数，默认 1 |
-| `max_rank` | 最大等级，默认 1 |
-| `requires` | 普通前置数组；字符串表示要求至少 1 级，也可写 `{ "id": "...", "rank": 2 }`；默认全部满足才可学习，可用 `require_mode` 改为任意一个满足 |
-| `require_mode` | 可选，`all`（默认，全部满足）或 `any`（任意一个满足）；仅作用于本节点的 `requires`。`requires` 为空时始终视为起点满足；`any` 时缺失的目标或等级不足的条目都算未满足 |
-| `blocked_by` | 可选，封锁/互斥前置数组，格式与 `requires` 相同（字符串或 `{ "id": "...", "rank": N }`）。玩家对任意一条达到要求等级（已学等级 ≥ rank）后，该节点不能继续学习或升级；默认任意一条满足即封锁 |
-| `trigger_requires` | 触发前置数组；与普通前置同时判定，组合方式由 `trigger_mode` 决定 |
-| `trigger_mode` | 可选，`all`（默认，全部满足）或 `any`（任意一个满足）；仅作用于本节点的 `trigger_requires`，不影响 `point_rules`，普通 `requires` 仍按 `require_mode` 判定（默认全部满足） |
-| `effects` | 效果数组；未识别类型会在校验时报错 |
+| `id` | Unique within the tree (lowercase letters, digits, `_ . -`), required |
+| `name` | Talent name, required |
+| `description` | String or string array shown in the details panel |
+| `effect_description` | Optional manual effect summary; generated from effects when blank |
+| `icon` | Item id, default `minecraft:enchanted_book` |
+| `texture` | Optional PNG texture resource id for the node background (for example `mypack:textures/gui/node.png`, supplied by a resource pack or mod). Blank uses the built-in circular texture; the legacy `shape` field is ignored |
+| `x`, `y` | Coarse grid coordinates (rounded) |
+| `cost` | Points per rank, default 1 |
+| `max_rank` | Maximum rank, default 1 |
+| `requires` | Ordinary prerequisites; a string means rank 1, or use `{ "id": "...", "rank": 2 }`; all must be met by default, or any one when `require_mode` is `any` |
+| `require_mode` | Optional: `all` (default, every entry required) or `any` (any one entry is enough); applies only to this node's `requires`. An empty `requires` is always satisfied as a starting node; in `any` mode a missing target or an insufficient rank never counts as satisfied |
+| `blocked_by` | Optional blocking/anti-requisite array using the same format as `requires` (a string or `{ "id": "...", "rank": N }`). Once the player meets any entry's rank (`owned rank >= rank`), this node can no longer be learned or upgraded; any one satisfied entry blocks by default |
+| `trigger_requires` | Trigger prerequisites; combined according to `trigger_mode` and checked together with `requires` |
+| `trigger_mode` | Optional: `all` (default, every entry required) or `any` (any one entry is enough); applies only to this node's `trigger_requires`, never to `point_rules`; ordinary `requires` are still judged by `require_mode` (all by default) |
+| `effects` | Effects; unknown types fail validation |
 
-### 前置组合与封锁（require_mode / blocked_by）
+### Prerequisite combinations and blocking (require_mode / blocked_by)
 
-节点的前置分为三组，判定时同时满足以下两部分：
+Node prerequisites come in three groups. Learning/upgrading requires both of the following:
 
-1. 普通前置 `requires`：按 `require_mode` 组合，缺省为 `all`（全部满足）；写 `"any"` 时，列表中任意一条满足即可（`requires` 为空仍视为起点满足，不会因为空列表而无法学习）。
-2. 触发前置 `trigger_requires`：按 `trigger_mode` 组合，缺省为 `all`；与普通前置互不影响，两组都通过才可学习/升级。
+1. Ordinary prerequisites `requires`, combined by `require_mode` (`all` by default, every entry required; `"any"` needs just one satisfied entry). An empty `requires` is always satisfied as a starting node.
+2. Trigger prerequisites `trigger_requires`, combined by `trigger_mode` (`all` by default). The two groups are independent; both must pass.
 
-`blocked_by` 是“已满足则禁止”的否定条件，与 `requires` 格式相同。玩家对任意一个 `blocked_by` 条目达到要求等级（不写 `rank` 即为 1 级）时，该节点就会被封锁：无论普通前置、触发前置和天赋点如何，都不能再学习或升级。`blocked_by` 只检查当前已学等级，**不会自动撤销已经学到的等级**，只阻止后续学习/升级；它也不是正向依赖边，不参与前置循环检测。重置天赋后已学等级清零，封锁条件随之不再满足。
+`blocked_by` is a negative condition: once satisfied, the node is forbidden. It uses the same format as `requires`. If the player meets any `blocked_by` entry's rank (omitting `rank` means rank 1), the node is blocked no matter what the ordinary prerequisites, trigger prerequisites and talent points say: it cannot be learned or upgraded any further. `blocked_by` only inspects current owned ranks and **never revokes ranks that are already learned**; it only prevents future learning/upgrades. It is not a forward dependency edge and is not part of prerequisite cycle detection. Resetting talents clears owned ranks, so the blocking condition stops applying as well.
 
 ```json
 {
   "id": "frost_mastery",
-  "name": "冰霜精通",
-  "description": ["同时掌握火焰或水流之力，但一旦专精其一便无法回头。"],
+  "name": "Frost Mastery",
+  "description": ["Master fire or water, but once you specialise in one you cannot go back."],
   "requires": ["fire_root", { "id": "water_root", "rank": 2 }],
   "require_mode": "any",
   "blocked_by": ["fire_mastery", { "id": "berserker", "rank": 3 }],
@@ -120,50 +120,50 @@ English documentation: [README.en.md](README.en.md)
 }
 ```
 
-上例中，只要已学 `fire_root`（≥1 级）或 `water_root`（≥2 级）任意一个，普通前置即通过；但一旦已学 `fire_mastery`，或 `berserker` 已学到 3 级，就会触发封锁，该节点之后无法继续学习/升级（已学等级保留）。
+In this example the ordinary prerequisite passes once either `fire_root` (rank >= 1) or `water_root` (rank >= 2) is learned. However, once `fire_mastery` is owned or `berserker` reaches rank 3, the node becomes blocked and can no longer be learned or upgraded (owned ranks stay).
 
-### 内置效果
+### Built-in effects
 
-| type | 字段 | 作用 |
+| type | Fields | Behaviour |
 |---|---|---|
-| `attribute` | `attribute`, `amount`, `per_rank`, `operation` | 对已注册属性添加修饰符；`operation` 为 `add` / `multiply_base` / `multiply_total`（后两者在 JSON 中用 0.1 表示 10%） |
-| `tag` | `tag` | 学习期间授予玩家计分板标签，重置/移除后收回 |
-| `command` | `command`, `revoke_command`（可选） | 学习/升级时以 OP 4 执行指令；`revoke_command` 在重置时执行。支持 `%player%`、`%uuid%`、`%rank%` 占位符 |
+| `attribute` | `attribute`, `amount`, `per_rank`, `operation` | Applies an attribute modifier; operation is `add` / `multiply_base` / `multiply_total` (0.1 = 10% for the percentage operations) |
+| `tag` | `tag` | Grants a scoreboard tag while owned; removed on reset/removal |
+| `command` | `command`, optional `revoke_command` | Runs a command as permission level 4 on learn/upgrade and optionally on reset; supports `%player%`, `%uuid%`, `%rank%` |
 
-核心只提供以上三种通用效果；其他模组的能力可用 `command` 桥接，或等待后续扩展接口。
+The core intentionally provides only these three generic effect types. Other mods can be bridged through `command`, or through future extension APIs.
 
-### 触发器
+### Triggers
 
-`point_rules` 和 `trigger_requires` 共用以下类型：
+Shared by `point_rules` and `trigger_requires`:
 
 | type | target |
 |---|---|
-| `advancement` | 进度 ID；留空或 `*` = 任意成就 |
-| `block_place` / `block_break` | 方块 ID；留空或 `*` = 任意方块 |
-| `item_use` | 物品 ID；留空或 `*` = 任意物品（有使用时间的物品在使用完成时计数） |
-| `entity_kill` | 实体类型 ID；留空或 `*` = 任意实体 |
-| `xp_gain` | 忽略 target；`count` 表示需要的经验值 |
-| `item_pickup` | 物品 ID；留空或 `*` = 任意物品（玩家捡起物品时） |
-| `item_crafted` | 物品 ID；留空或 `*` = 任意物品（玩家从合成格取出成品时） |
-| `item_smelted` | 物品 ID；留空或 `*` = 任意物品（玩家从熔炉等取出成品时） |
-| `block_interact` | 方块 ID；留空或 `*` = 任意方块（主手右键/交互方块时，每次交互只计一次） |
-| `entity_interact` | 实体类型 ID；留空或 `*` = 任意实体（主手与实体交互时，每次交互只计一次） |
-| `dimension_enter` | 维度 ID，例如 `minecraft:the_nether`；留空或 `*` = 任意维度（玩家切换维度进入时） |
-| `item_equip` | 物品 ID；留空或 `*` = 任意物品（装备栏/主手/副手换上新物品时；清空装备不计） |
-| `player_death` | 忽略 target；`count` = 需要死亡的次数（玩家每次死亡计 1，仅统计死亡玩家本人） |
-| `entity_hit` | 实体类型 ID；留空或 `*` = 任意实体（玩家攻击命中实体时计 1，每次攻击只计一次） |
-| `damage_taken` | 伤害类型 ID，例如 `minecraft:lava`、`minecraft:fall`；留空或 `*` = 任意伤害（每次受伤计 1，不按伤害数值） |
-| `player_level` | 忽略 target；`count` = 目标经验等级阈值（达到过该等级即满足：当前或历史最高等级 ≥ 阈值；不是累计升级次数） |
-| `biome_visit` | 生物群系 ID，例如 `minecraft:plains`；留空或 `*` = 任意群系；`count` = 进入不同群系的次数（同一群系持续停留不重复计数） |
+| `advancement` | Advancement id; blank or `*` means any |
+| `block_place` / `block_break` | Block id; blank or `*` means any |
+| `item_use` | Item id; blank or `*` means any (items with a use duration count on finish) |
+| `entity_kill` | Entity type id; blank or `*` means any |
+| `xp_gain` | Target ignored; `count` is the required XP amount |
+| `item_pickup` | Item id; blank or `*` means any (when the player picks up an item) |
+| `item_crafted` | Item id; blank or `*` means any (when the player takes a crafted result) |
+| `item_smelted` | Item id; blank or `*` means any (when the player takes a smelted result) |
+| `block_interact` | Block id; blank or `*` means any (right-click/interact with a block; main hand only, once per interaction) |
+| `entity_interact` | Entity type id; blank or `*` means any (interact with an entity; main hand only, once per interaction) |
+| `dimension_enter` | Dimension id, e.g. `minecraft:the_nether`; blank or `*` means any (when the player enters a dimension) |
+| `item_equip` | Item id; blank or `*` means any (when a new item is equipped in an armor or hand slot; clearing a slot does not count) |
+| `player_death` | Target ignored; `count` = number of deaths (each death counts once for the dying player only) |
+| `entity_hit` | Entity type id; blank or `*` means any (when the player attacks and hits an entity; once per attack) |
+| `damage_taken` | Damage type id, e.g. `minecraft:lava` or `minecraft:fall`; blank or `*` means any (once per hurt event, not per damage point) |
+| `player_level` | Target ignored; `count` = the required experience level threshold (reaching that level satisfies it: current or highest level >= threshold; it is not a count of level-ups) |
+| `biome_visit` | Biome id, e.g. `minecraft:plains`; blank or `*` means any; `count` = number of entries into different biomes (staying in the same biome does not count again) |
 
-规则字段：`id`（仅 `point_rules` 需要，页内唯一）、`type`、`target`、`count`（默认 1）、`points`（仅 `point_rules` 使用，默认 1）。
-`target` 在方块（`block_place` / `block_break` / `block_interact`）、物品（`item_use` / `item_pickup` / `item_crafted` / `item_smelted` / `item_equip`）、实体类型（`entity_kill` / `entity_interact` / `entity_hit`）和生物群系（`biome_visit`）触发器上还支持标签写法 `#namespace:path`，例如 `#minecraft:logs`、`#minecraft:skeletons`、`#minecraft:is_forest`；事件的实际 ID 属于该标签即算命中，标签内容按当前数据包实时解析（`/reload` 后生效）。`advancement`、`dimension_enter` 和 `damage_taken` 不支持标签；`xp_gain`、`player_death`、`player_level` 忽略 target（写成任意值都会按 `*` 处理），也不支持标签。
-`player_level` 的 `count` 是目标经验等级：节点触发前置按“当前等级或历史最高等级 ≥ count”实时判定，因此玩家登录/同步时已经高于阈值也能直接满足，不需要从 0 开始累计；达到后即使等级下降也仍算满足。作为 `point_rules` 使用时，每条规则在首次达到 `count` 级时奖励一次 `points`（用规则进度标记已领取），之后等级下降再升回来不会重复发点；`player_death` 的 `count` 是累计死亡次数。
-`biome_visit` 的 `count` 是“进入不同群系”的次数：玩家首次被检查（旧存档没有记录）视为进入当前群系一次；只有当前群系 ID 与上次记录不同才 +1，持续停留不会重复。跨维度或传送后同样按群系 ID 变化判断。服务端每 20 tick 检查一次，且只有当前数据集配置了 `biome_visit` 规则或触发前置时才读取群系；上次群系随玩家数据持久化。
-`trigger_mode` 只属于节点：写 `"any"` 时，`trigger_requires` 中任意一条满足即可（无效条目永远不会被算作满足），但普通 `requires` 仍须按 `require_mode` 通过（默认全部满足）；省略或写 `"all"` 保持原有的全部满足行为。
-触发器进度会持久保存，重置天赋不会清空。
+Rule fields: `id` (only for `point_rules`, unique per tree), `type`, `target`, `count` (default 1), `points` (only for `point_rules`, default 1).
+For block (`block_place` / `block_break` / `block_interact`), item (`item_use` / `item_pickup` / `item_crafted` / `item_smelted` / `item_equip`), entity type (`entity_kill` / `entity_interact` / `entity_hit`) and biome (`biome_visit`) triggers, `target` also accepts a tag written as `#namespace:path`, for example `#minecraft:logs`, `#minecraft:skeletons` or `#minecraft:is_forest`. The event counts when its actual ID belongs to that tag; tag contents are read from the current data pack at runtime (so `/reload` changes take effect). `advancement`, `dimension_enter` and `damage_taken` do not support tags; `xp_gain`, `player_death` and `player_level` ignore `target` (any value is treated as `*`) and do not support tags.
+For `player_level`, `count` is the required experience level: a node trigger prerequisite checks the player's current or highest-ever level against it in real time, so a player who is already above the threshold on login/sync is immediately satisfied (no accumulation from zero), and it stays satisfied if the level later drops. In `point_rules`, each rule pays its `points` once when that level is first reached (a rule-progress flag records the claim), so dropping below and rising back does not pay again. For `player_death`, `count` is the accumulated number of deaths.
+For `biome_visit`, `count` counts entries into different biomes: the first check (no record in an old save) counts as entering the current biome once; only a change of the current biome id adds 1, and staying in the same biome does not repeat. Dimension changes and teleports are judged by biome id changes the same way. The server checks every 20 ticks, and only reads the biome when the current dataset configures a `biome_visit` rule or trigger prerequisite. The last biome is persisted with the player data.
+`trigger_mode` belongs to nodes only: `"any"` means any single entry in `trigger_requires` is enough (invalid entries never count as satisfied), while ordinary `requires` must still pass according to `require_mode` (all by default); omitting it or writing `"all"` keeps the original all-required behaviour.
+Trigger progress is persisted and is not cleared by resetting talents.
 
-新增触发器的 `point_rules` 示例：
+Example `point_rules` for the new triggers:
 
 ```json
 [
@@ -175,41 +175,41 @@ English documentation: [README.en.md](README.en.md)
 ]
 ```
 
-把 `examples/datapack` 复制到存档的 `saves/<世界>/datapacks/TalentAtlasDemo`（或服务端 `world/datapacks/`）即可测试；如果未被识别，在游戏里运行 `/datapack list`，必要时执行 `/datapack enable "file/TalentAtlasDemo"`，然后 `/reload`。
+Copy `examples/datapack` to `saves/<world>/datapacks/TalentAtlasDemo` (or `world/datapacks/` on a server) to try it. If it is not picked up, run `/datapack list`, optionally `/datapack enable "file/TalentAtlasDemo"`, then `/reload`.
 
-## 游戏内可视化编辑器
+## In-game editor
 
-- 按 `K` 打开面板；拥有 OP 2 的玩家可在面板里进入「作者编辑」，或使用 `/talentatlas editor`。
-- 支持天赋页/节点的增删改、节点拖动、前置连线、点数获取规则、触发前置、效果卡片、原始 JSON 编辑。
-- **保存位置**：`<存档>/datapacks/talentatlas_editor/data/<命名空间>/talentatlas/trees/<路径>.json`。保存时会自动创建/启用 `talentatlas_editor` 数据包并触发服务端重载。
-- 保存会把当前加载的**所有**天赋页写进编辑器数据包（即对已加载内容生成可编辑副本）；已经不在数据集中的编辑器旧文件会被删除。要发布给其他整合包时，复制 `datapacks/talentatlas_editor` 改名为你的数据包即可。
-- 旧版 `config/talentatlas/talents.json` 只在**没有任何数据包天赋页**时作为兼容读取，不提供旧版数据自动迁移，也不作为主要编辑保存目标。
-- 编辑器/命令保存后立即同步给在线玩家；服务端是数据权威，客户端不能绕过校验。
+- Press `K` to open the panel; OP 2 players can enter **Author Edit** mode or use `/talentatlas editor`.
+- Create/edit/delete trees and nodes, drag nodes, connect prerequisites, edit point rules, trigger prerequisites, effect cards and raw JSON.
+- **Save location:** `<world>/datapacks/talentatlas_editor/data/<namespace>/talentatlas/trees/<path>.json`. Saving creates/enables the `talentatlas_editor` data pack automatically and reloads server resources.
+- Saving writes **all currently loaded trees** into the editor pack (a copy of what is loaded); stale editor files for removed trees are deleted. To publish, copy `datapacks/talentatlas_editor` and rename it as your own data pack.
+- The legacy `config/talentatlas/talents.json` is read only as a fallback when no data-pack trees exist. Old data is not migrated automatically and it is no longer the main save target.
+- Saving syncs online players immediately; the server remains authoritative and validates every save.
 
-## 命令（OP 2 需要权限）
+## Commands (OP 2 where required)
 
-| 命令 | 说明 |
+| Command | Description |
 |---|---|
-| `/talentatlas open` | 向自己发送打开面板的请求 |
-| `/talentatlas editor` | 以作者编辑模式打开 |
-| `/talentatlas points` / `points get <玩家> [页ID]` | 查看可用天赋点 |
-| `/talentatlas points add\|set <玩家> <数量> [页ID]` | 增加/设置本页点数 |
-| `/talentatlas reset [玩家]` | 重置全部天赋并返还本页已投入点数 |
-| `/talentatlas learn <玩家> <页ID:节点ID>` | 管理员直接授予一级（无视前置和点数）；含命名空间页的完整写法如 `talentatlas_demo:starter:root` |
-| `/talentatlas reload` | 重新发现并重载数据包、同步在线玩家 |
-| `/talentatlas validate` | 检查当前数据集并输出错误/警告 |
+| `/talentatlas open` | Ask the server to open the panel for you |
+| `/talentatlas editor` | Open in author edit mode |
+| `/talentatlas points` / `points get <player> [treeId]` | Show available points |
+| `/talentatlas points add\|set <player> <amount> [treeId]` | Add or set page points |
+| `/talentatlas reset [player]` | Reset all talents and refund points spent on the current tree |
+| `/talentatlas learn <player> <treeId:nodeId>` | Admin grant one rank, ignoring prerequisites and cost; namespaced example: `talentatlas_demo:starter:root` |
+| `/talentatlas reload` | Rediscover and reload data packs, then resync online players |
+| `/talentatlas validate` | Validate the current dataset and print diagnostics |
 
-## 构建
+## Build
 
 ```powershell
-$env:JAVA_HOME = 'C:\Program Files\Java\jdk-21.0.12'   # 任意 JDK 17+ 均可
-cd irontalents
+$env:JAVA_HOME = 'C:\Program Files\Java\jdk-21.0.12'   # any JDK 17+
+cd talent-atlas
 .\gradlew.bat build --no-daemon --console=plain
-# 产物：build/libs/talentatlas-2.0.0.jar
+# Output: build/libs/talentatlas-2.0.0.jar
 ```
 
-不需要在 `libs/` 放任何第三方 jar；依赖由 Gradle 从 Minecraft/Forge 仓库解析。
+No third-party jars are needed in `libs/`; Gradle resolves Minecraft/Forge dependencies itself.
 
-## 许可
+## License
 
-MIT，详见 [LICENSE](LICENSE)。
+MIT; see [LICENSE](LICENSE).
