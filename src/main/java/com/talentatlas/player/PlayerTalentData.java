@@ -27,8 +27,7 @@ public final class PlayerTalentData {
     public final Map<String, Integer> triggerProgress = new LinkedHashMap<>();
     /** "treeId:talentId" -> owned rank. */
     public final Map<String, Integer> ranks = new LinkedHashMap<>();
-    /** Spells and tags this talent system granted; used to reconcile them safely. */
-    public final Set<String> autoSpells = new LinkedHashSet<>();
+    /** Tags this talent system granted; used to reconcile them safely. */
     public final Set<String> autoTags = new LinkedHashSet<>();
     /** "attributeId|uuid" pairs of transient attribute modifiers we currently applied. */
     public final List<String> appliedModifiers = new ArrayList<>();
@@ -140,7 +139,6 @@ public final class PlayerTalentData {
         CompoundTag ranksTag = new CompoundTag();
         for (Map.Entry<String, Integer> e : ranks.entrySet()) ranksTag.putInt(e.getKey(), e.getValue());
         tag.put("ranks", ranksTag);
-        tag.put("autoSpells", stringList(autoSpells));
         tag.put("autoTags", stringList(autoTags));
         tag.put("appliedModifiers", stringList(appliedModifiers));
         return tag;
@@ -164,7 +162,6 @@ public final class PlayerTalentData {
             int r = ranksTag.getInt(key);
             if (r > 0) data.ranks.put(key, r);
         }
-        readStrings(tag.getList("autoSpells", 8), data.autoSpells);
         readStrings(tag.getList("autoTags", 8), data.autoTags);
         readStrings(tag.getList("appliedModifiers", 8), data.appliedModifiers);
         return data;

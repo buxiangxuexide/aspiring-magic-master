@@ -2,8 +2,6 @@ package com.talentatlas.data;
 
 import com.talentatlas.i18n.L10n;
 import com.talentatlas.i18n.Phrase;
-import io.redspace.ironsspellbooks.api.registry.SpellRegistry;
-import io.redspace.ironsspellbooks.api.spells.AbstractSpell;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
@@ -18,7 +16,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-/** Structural checks plus optional registry lookups (attribute/spell/item). */
+/** Structural checks plus optional registry lookups (attribute/item). */
 public final class TalentValidator {
     private static final Pattern ID = Pattern.compile("^[a-z0-9_.-]+$");
 
@@ -200,7 +198,7 @@ public final class TalentValidator {
         }
         String type = trigger.type == null ? "" : trigger.type;
         if (!TalentTrigger.isValidType(type)) {
-            err(v.errors, "%s：未知触发器类型 → %s（支持 advancement / block_place / block_break / item_use / spell_cast / entity_kill / xp_gain）",
+            err(v.errors, "%s：未知触发器类型 → %s（支持 advancement / block_place / block_break / item_use / entity_kill / xp_gain）",
                     where, type);
             return;
         }
@@ -250,15 +248,6 @@ public final class TalentValidator {
                 } catch (Throwable ignored) {
                 }
             }
-            case TalentTrigger.SPELL_CAST -> {
-                try {
-                    AbstractSpell spell = SpellRegistry.getSpell(rl);
-                    if (spell == null || spell == SpellRegistry.none() || !spell.isEnabled()) {
-                        err(v.warnings, "%s：找不到已启用的法术 %s（该触发不会生效）", where, target);
-                    }
-                } catch (Throwable ignored) {
-                }
-            }
             case TalentTrigger.ENTITY_KILL -> {
                 try {
                     if (ForgeRegistries.ENTITY_TYPES.getValue(rl) == null) {
@@ -282,7 +271,7 @@ public final class TalentValidator {
             case TalentEffect.ATTRIBUTE -> {
                 String attrStr = effect.str("attribute");
                 ResourceLocation attrId = attrStr == null ? null : ResourceLocation.tryParse(attrStr);
-                if (attrId == null) err(v.errors, "%s（attribute）：attribute 必须是合法属性 ID，例如 irons_spellbooks:max_mana", where);
+                if (attrId == null) err(v.errors, "%s（attribute）：attribute 必须是合法属性 ID，例如 minecraft:generic.max_health", where);
                 Double amount = effect.number("amount");
                 if (amount == null) err(v.errors, "%s（attribute）：amount 必须是数字", where);
                 Double perRank = effect.number("per_rank");
@@ -293,22 +282,6 @@ public final class TalentValidator {
                     try {
                         if (ForgeRegistries.ATTRIBUTES.getValue(attrId) == null) {
                             err(v.warnings, "%s（attribute）：找不到属性 %s（该效果会被跳过）", where, attrStr);
-                        }
-                    } catch (Throwable ignored) {
-                    }
-                }
-            }
-            case TalentEffect.SPELL -> {
-                String spellStr = effect.str("spell");
-                ResourceLocation spellId = spellStr == null ? null : ResourceLocation.tryParse(spellStr);
-                if (spellId == null) err(v.errors, "%s（spell）：spell 必须是合法法术 ID，例如 irons_spellbooks:fireball", where);
-                else if (registryChecks) {
-                    try {
-                        AbstractSpell spell = SpellRegistry.getSpell(spellId);
-                        if (spell == null || spell == SpellRegistry.none() || !spell.isEnabled()) {
-                            err(v.warnings, "%s（spell）：找不到已启用的法术 %s（该效果会被跳过）", where, spellStr);
-                        } else if (!spell.requiresLearning()) {
-                            err(v.warnings, "%s（spell）：%s 所在学派在铁魔法 3.16.5 中不需要学习，玩家本来就会这个法术，因此该效果不会产生可见解锁（邪术学派法术才需要学习）", where, spellStr);
                         }
                     } catch (Throwable ignored) {
                     }
@@ -326,7 +299,7 @@ public final class TalentValidator {
                     err(v.errors, "%s（command）：revoke_command 必须是字符串", where);
                 }
             }
-            default -> err(v.errors, "%s：未知效果类型 → %s（支持 attribute / spell / tag / command）", where, type);
+            default -> err(v.errors, "%s：未知效果类型 → %s（支持 attribute / tag / command）", where, type);
         }
     }
 

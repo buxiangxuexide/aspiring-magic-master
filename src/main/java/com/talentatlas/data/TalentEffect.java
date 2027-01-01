@@ -9,7 +9,6 @@ import com.google.gson.JsonObject;
  */
 public final class TalentEffect {
     public static final String ATTRIBUTE = "attribute";
-    public static final String SPELL = "spell";
     public static final String TAG = "tag";
     public static final String COMMAND = "command";
 

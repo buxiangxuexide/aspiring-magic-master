@@ -12,8 +12,6 @@ import com.talentatlas.data.TalentValidator;
 import com.talentatlas.network.ModNetwork;
 import static com.talentatlas.i18n.L10n.tr;
 
-import io.redspace.ironsspellbooks.api.registry.SpellRegistry;
-import io.redspace.ironsspellbooks.api.spells.AbstractSpell;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -176,7 +174,7 @@ public final class TalentScreen extends Screen {
     private int[] hitClip = null;
 
     // ---- modal / picker state ----------------------------------------------------------------
-    private String pickerMode = null; // "icon", "attribute" or "spell"
+    private String pickerMode = null; // "icon", "attribute"
     private String pickerIconTarget = null; // "node.icon" or "tree.icon"
     private int pickerEffectIndex = -1;
     private List<PickEntry> pickerAll = new ArrayList<>();
@@ -1487,16 +1485,6 @@ public final class TalentScreen extends Screen {
             openAttributePicker(index);
             return;
         }
-        if (id.startsWith("pick_spell:")) {
-            int index;
-            try {
-                index = Integer.parseInt(id.substring("pick_spell:".length()));
-            } catch (NumberFormatException e) {
-                return;
-            }
-            openSpellPicker(index);
-            return;
-        }
         if (id.equals("edit_effects_json")) {
             openJsonEditor();
             return;
@@ -1827,8 +1815,7 @@ public final class TalentScreen extends Screen {
         TalentEffect template;
         try {
             template = switch (kind) {
-                case "attr" -> TalentJson.parseEffects("[{\"type\":\"attribute\",\"attribute\":\"irons_spellbooks:max_mana\",\"amount\":10,\"per_rank\":0,\"operation\":\"add\"}]").get(0);
-                case "spell" -> TalentJson.parseEffects("[{\"type\":\"spell\",\"spell\":\"irons_spellbooks:eldritch_blast\"}]").get(0);
+                case "attr" -> TalentJson.parseEffects("[{\"type\":\"attribute\",\"attribute\":\"minecraft:generic.max_health\",\"amount\":10,\"per_rank\":0,\"operation\":\"add\"}]").get(0);
                 case "tag" -> TalentJson.parseEffects("[{\"type\":\"tag\",\"tag\":\"talentatlas:example\"}]").get(0);
                 case "cmd" -> TalentJson.parseEffects("[{\"type\":\"command\",\"command\":\"say %player% unlocked a talent\"}]").get(0);
                 default -> null;
@@ -2044,12 +2031,9 @@ public final class TalentScreen extends Screen {
             subtitle = q.isEmpty()
                     ? tr("物品栏中的物品 — 输入关键字可搜索全部物品")
                     : tr("搜索全部物品（按名称或 ID）");
-        } else if ("attribute".equals(pickerMode)) {
-            title = tr("选择属性");
-            subtitle = tr("整合包中的全部属性 · 铁魔法及附属优先，可搜索名称或 ID");
         } else {
-            title = tr("选择法术");
-            subtitle = tr("当前启用的全部法术 · 可搜索名称或 ID");
+            title = tr("选择属性");
+            subtitle = tr("整合包中的全部属性 · 可搜索名称或 ID");
         }
         g.drawString(font, title, x + 16, y + 10, C_GOLD, true);
         g.drawString(font, trimToWidth(subtitle, w - 60), x + 16, y + 26, C_DIM, false);
@@ -2148,12 +2132,11 @@ public final class TalentScreen extends Screen {
         g.drawCenteredString(font, tr("添加效果"), x + w / 2, y + 11, C_GOLD);
         g.drawCenteredString(font, tr("选择要添加的效果类型："), x + w / 2, y + 26, C_DIM);
         actionButton(g, mx, my, "chooserclose", x + w - 28, y + 6, 20, 18, "×", STYLE_GHOST, true);
-        int bw = (w - 28 - 18) / 4;
+        int bw = (w - 28 - 12) / 3;
         int by = y + 48;
         actionButton(g, mx, my, "fxadd:attr", x + 14, by, bw, 72, tr("属性"), STYLE_PRIMARY, true);
-        actionButton(g, mx, my, "fxadd:spell", x + 14 + (bw + 6), by, bw, 72, tr("法术"), STYLE_PRIMARY, true);
-        actionButton(g, mx, my, "fxadd:tag", x + 14 + (bw + 6) * 2, by, bw, 72, tr("标签"), STYLE_GHOST, true);
-        actionButton(g, mx, my, "fxadd:cmd", x + 14 + (bw + 6) * 3, by, bw, 72, tr("指令"), STYLE_GHOST, true);
+        actionButton(g, mx, my, "fxadd:tag", x + 14 + (bw + 6), by, bw, 72, tr("标签"), STYLE_GHOST, true);
+        actionButton(g, mx, my, "fxadd:cmd", x + 14 + (bw + 6) * 2, by, bw, 72, tr("指令"), STYLE_GHOST, true);
         g.drawCenteredString(font, tr("属性效果可多条叠加；添加后可以删除。"), x + w / 2, y + h - 28, C_DIM);
     }
 
@@ -2248,7 +2231,6 @@ public final class TalentScreen extends Screen {
             case TalentTrigger.BLOCK_PLACE -> tr("放置方块");
             case TalentTrigger.BLOCK_BREAK -> tr("破坏方块");
             case TalentTrigger.ITEM_USE -> tr("使用物品");
-            case TalentTrigger.SPELL_CAST -> tr("施放法术");
             case TalentTrigger.ENTITY_KILL -> tr("击杀实体");
             case TalentTrigger.XP_GAIN -> tr("获得经验");
             default -> type == null ? "?" : type;
@@ -2261,7 +2243,6 @@ public final class TalentScreen extends Screen {
             case TalentTrigger.BLOCK_PLACE -> C_CYAN;
             case TalentTrigger.BLOCK_BREAK -> 0xFFFFA58F;
             case TalentTrigger.ITEM_USE -> C_ACCENT;
-            case TalentTrigger.SPELL_CAST -> 0xFF86D7FF;
             case TalentTrigger.ENTITY_KILL -> C_RED;
             case TalentTrigger.XP_GAIN -> C_GREEN;
             default -> C_DIM;
@@ -2275,7 +2256,6 @@ public final class TalentScreen extends Screen {
             case TalentTrigger.ADVANCEMENT -> tr("任意成就");
             case TalentTrigger.BLOCK_PLACE, TalentTrigger.BLOCK_BREAK -> tr("任意方块");
             case TalentTrigger.ITEM_USE -> tr("任意物品");
-            case TalentTrigger.SPELL_CAST -> tr("任意法术");
             case TalentTrigger.ENTITY_KILL -> tr("任意实体");
             default -> tr("任意");
         };
@@ -2287,7 +2267,6 @@ public final class TalentScreen extends Screen {
             case TalentTrigger.BLOCK_PLACE, TalentTrigger.BLOCK_BREAK ->
                     tr("留空 = 任意方块，例如 minecraft:stone");
             case TalentTrigger.ITEM_USE -> tr("留空 = 任意物品，例如 minecraft:apple");
-            case TalentTrigger.SPELL_CAST -> tr("留空 = 任意法术，例如 irons_spellbooks:fireball");
             case TalentTrigger.ENTITY_KILL -> tr("留空 = 任意实体，例如 minecraft:zombie");
             default -> "";
         };
@@ -2718,7 +2697,7 @@ public final class TalentScreen extends Screen {
         TalentNode node = curNode();
         if (node == null || pickerEffectIndex < 0 || pickerEffectIndex >= node.effects.size()) return "";
         TalentEffect effect = node.effects.get(pickerEffectIndex);
-        return "attribute".equals(pickerMode) ? effect.str("attribute", "") : effect.str("spell", "");
+        return effect.str("attribute", "");
     }
 
     private void openPickerCommon(String mode) {
@@ -2763,14 +2742,6 @@ public final class TalentScreen extends Screen {
         pickerInventory = new ArrayList<>();
     }
 
-    private void openSpellPicker(int effectIndex) {
-        openPickerCommon("spell");
-        pickerIconTarget = null;
-        pickerEffectIndex = effectIndex;
-        pickerAll = buildSpellEntries();
-        pickerInventory = new ArrayList<>();
-    }
-
     private void focusPickerSearch() {
         if (pickerMode == null) return;
         focused = PICKER_SEARCH_FIELD;
@@ -2809,8 +2780,7 @@ public final class TalentScreen extends Screen {
             }
         } else if (node != null && pickerEffectIndex >= 0 && pickerEffectIndex < node.effects.size()) {
             TalentEffect effect = node.effects.get(pickerEffectIndex);
-            if ("attribute".equals(mode)) effect.raw.addProperty("attribute", e.id);
-            else effect.raw.addProperty("spell", e.id);
+            effect.raw.addProperty("attribute", e.id);
             ok = true;
         }
         if (ok) {
@@ -2865,46 +2835,17 @@ public final class TalentScreen extends Screen {
                 if (rl == null) continue;
                 String id = rl.toString();
                 String name = attributeName(id);
-                out.add(new PickEntry(id, name, isIronRelatedAttribute(id, name)));
+                out.add(new PickEntry(id, name, false));
             }
         } catch (Throwable ignored) {
         }
         out.sort((a, b) -> {
-            if (a.related != b.related) return a.related ? -1 : 1;
             int c = a.name.compareToIgnoreCase(b.name);
             return c != 0 ? c : a.id.compareTo(b.id);
         });
         return out;
     }
 
-    private static boolean isIronRelatedAttribute(String id, String name) {
-        if (id.startsWith("irons_spellbooks:")) return true;
-        String s = (id + " " + name).toLowerCase(Locale.ROOT);
-        return s.contains("spell") || s.contains("mana") || s.contains("cast") || s.contains("cooldown")
-                || s.contains("magic") || name.contains("法术") || name.contains("法力") || name.contains("魔力")
-                || name.contains("吟唱") || name.contains("冷却");
-    }
-
-    private List<PickEntry> buildSpellEntries() {
-        LinkedHashMap<String, PickEntry> map = new LinkedHashMap<>();
-        try {
-            for (AbstractSpell spell : SpellRegistry.getEnabledSpells()) {
-                if (spell == null || spell == SpellRegistry.none()) continue;
-                ResourceLocation rl = spell.getSpellResource();
-                if (rl != null) {
-                    String id = rl.toString();
-                    if (!map.containsKey(id)) map.put(id, new PickEntry(id, spellName(id), true));
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-        List<PickEntry> out = new ArrayList<>(map.values());
-        out.sort((a, b) -> {
-            int c = a.name.compareToIgnoreCase(b.name);
-            return c != 0 ? c : a.id.compareTo(b.id);
-        });
-        return out;
-    }
 
     // ===========================================================================================
     // Rendering — floating pages strip
@@ -3069,7 +3010,7 @@ public final class TalentScreen extends Screen {
         drawGem(g, cx - 27, cy + 21, 3, C_CYAN);
         drawGem(g, cx + 25, cy - 19, 3, C_GOLD);
         drawGem(g, cx + 20, cy + 25, 2, C_ACCENT);
-        drawItemIcon(g, "irons_spellbooks:arcane_essence", cx, cy, 40);
+        drawItemIcon(g, "minecraft:amethyst_shard", cx, cy, 40);
     }
 
     private void drawConnections(GuiGraphics g, TalentTree tree) {
@@ -3794,7 +3735,7 @@ public final class TalentScreen extends Screen {
         int ey = contentStart - detailScroll;
         int cardW = c3w - 8;
         if (node.effects.isEmpty()) {
-            List<String> hint = wrapLines(tr("还没有效果。点「+ 添加效果」选择属性、法术、标签或指令。"), cardW);
+            List<String> hint = wrapLines(tr("还没有效果。点「+ 添加效果」选择属性、标签或指令。"), cardW);
             for (String line : hint) {
                 g.drawString(font, trimToWidth(line, cardW), c3x, ey, C_DIM, false);
                 ey += 11;
@@ -3843,15 +3784,13 @@ public final class TalentScreen extends Screen {
                                TalentEffect effect, int x, int y, int w) {
         String type = effect.type == null ? "" : effect.type;
         boolean attr = TalentEffect.ATTRIBUTE.equals(type);
-        boolean spell = TalentEffect.SPELL.equals(type);
         boolean tag = TalentEffect.TAG.equals(type);
         boolean cmd = TalentEffect.COMMAND.equals(type);
-        int h = attr ? 106 : spell ? 58 : tag ? 46 : cmd ? 68 : 50;
+        int h = attr ? 106 : tag ? 46 : cmd ? 68 : 50;
         box(g, x, y, w, h, 6, 0xC7100D1C, 0xFF3D3358);
         String label;
         int badgeColor;
         if (attr) { label = tr("属性"); badgeColor = C_CYAN; }
-        else if (spell) { label = tr("法术"); badgeColor = C_ACCENT; }
         else if (tag) { label = tr("标签"); badgeColor = C_GOLD; }
         else if (cmd) { label = tr("指令"); badgeColor = 0xFFFFA58F; }
         else { label = tr("未知效果"); badgeColor = C_DIM; }
@@ -3881,12 +3820,6 @@ public final class TalentScreen extends Screen {
             drawField(g, mx, my, "eff." + index + ".amount", x + 38, rowY, 76, 18);
             drawLabel(g, tr("每级"), x + 116, rowY + 5);
             drawField(g, mx, my, "eff." + index + ".perRank", x + 158, rowY, 74, 18);
-        } else if (spell) {
-            String id = effect.str("spell", "");
-            String name = id.isEmpty() ? tr("选择法术…") : spellName(id);
-            String detail = id.isEmpty() ? tr("点击搜索已启用的法术") : id;
-            pickerTrigger(g, mx, my, "pick_spell:" + index, name, detail,
-                    x + 6, y + 22, w - 12, 30, id.isEmpty() ? C_MUTED : C_TEXT);
         } else if (tag) {
             drawField(g, mx, my, "eff." + index + ".tag", x + 6, y + 22, w - 12, 18);
         } else if (cmd) {
@@ -4004,7 +3937,6 @@ public final class TalentScreen extends Screen {
                 }
                 out.add(sb.toString());
             }
-            case TalentEffect.SPELL -> out.add(tr("解锁法术：%s", spellName(effect.str("spell", "?"))));
             case TalentEffect.TAG -> out.add(tr("授予标签：%s", effect.str("tag", "?")));
             case TalentEffect.COMMAND -> out.add(tr("执行联动指令：%s", effect.str("command", "?")));
             default -> out.add(tr("未知效果类型：%s（已忽略）", effect.type));
@@ -4020,24 +3952,6 @@ public final class TalentScreen extends Screen {
                 String key = attr.getDescriptionId();
                 String name = Language.getInstance().getOrDefault(key, key);
                 if (name != null && !name.isBlank()) return name;
-            }
-        } catch (Throwable ignored) {
-        }
-        return id;
-    }
-
-    private String spellName(String id) {
-        try {
-            ResourceLocation rl = ResourceLocation.tryParse(id);
-            AbstractSpell spell = rl == null ? null : SpellRegistry.getSpell(rl);
-            if (spell != null && spell != SpellRegistry.none()) {
-                String name = spell.getSpellName();
-                if (name != null && !name.isBlank()) {
-                    // Iron's registers spell names as "spell.<namespace>.<path>" in its lang files.
-                    String key = "spell." + rl.getNamespace() + "." + rl.getPath();
-                    String translated = Language.getInstance().getOrDefault(key, name);
-                    return translated == null || translated.isBlank() ? name : translated;
-                }
             }
         } catch (Throwable ignored) {
         }

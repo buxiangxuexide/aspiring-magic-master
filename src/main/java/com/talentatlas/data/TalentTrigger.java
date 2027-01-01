@@ -16,13 +16,12 @@ public final class TalentTrigger {
     public static final String BLOCK_PLACE = "block_place";
     public static final String BLOCK_BREAK = "block_break";
     public static final String ITEM_USE = "item_use";
-    public static final String SPELL_CAST = "spell_cast";
     public static final String ENTITY_KILL = "entity_kill";
     public static final String XP_GAIN = "xp_gain";
     public static final String ANY = "*";
 
     public static final List<String> TYPES = List.of(
-            ADVANCEMENT, BLOCK_PLACE, BLOCK_BREAK, ITEM_USE, SPELL_CAST, ENTITY_KILL, XP_GAIN);
+            ADVANCEMENT, BLOCK_PLACE, BLOCK_BREAK, ITEM_USE, ENTITY_KILL, XP_GAIN);
 
     /** Unique per tree for point rules; ignored for node trigger prerequisites. */
     public String id = "";

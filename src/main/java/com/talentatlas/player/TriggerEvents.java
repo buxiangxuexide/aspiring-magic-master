@@ -2,7 +2,6 @@ package com.talentatlas.player;
 
 import com.talentatlas.TalentAtlas;
 import com.talentatlas.data.TalentTrigger;
-import io.redspace.ironsspellbooks.api.events.SpellOnCastEvent;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
@@ -84,14 +83,5 @@ public final class TriggerEvents {
         if (!(killer instanceof ServerPlayer player)) return;
         ResourceLocation key = ForgeRegistries.ENTITY_TYPES.getKey(event.getEntity().getType());
         if (key != null) TalentTriggers.fire(player, TalentTrigger.ENTITY_KILL, key.toString(), 1);
-    }
-
-    @SubscribeEvent
-    public static void onSpellCast(SpellOnCastEvent event) {
-        if (event.isCanceled()) return;
-        if (!(event.getEntity() instanceof ServerPlayer player)) return;
-        String spellId = event.getSpellId();
-        if (spellId == null || spellId.isBlank()) return;
-        TalentTriggers.fire(player, TalentTrigger.SPELL_CAST, spellId, 1);
     }
 }

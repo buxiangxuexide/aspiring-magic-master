@@ -62,8 +62,6 @@ repositories {
 dependencies {
     minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
 
-    // Iron's Spells 'n Spellbooks 3.16.5 (provided by the modpack at runtime).
-    compileOnly fileTree(dir: 'libs', include: ['*.jar'])
 
     testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
 }
@@ -84,7 +82,7 @@ tasks.named('processResources', ProcessResources).configure {
             mod_license            : mod_license,
             mod_version            : mod_version,
             mod_authors            : '天赋星图 contributors',
-            mod_description        : '数据驱动可视化天赋树框架（面向 Iron\'s Spells \'n Spellbooks），不内置具体天赋内容。 | A data-driven visual talent tree framework for Iron\'s Spells \'n Spellbooks. Ships no talent content.'
+            mod_description        : '数据驱动可视化天赋树框架，不内置具体天赋内容。 | A data-driven visual talent tree framework. Ships no talent content.'
     ]
     inputs.properties replaceProperties
 
